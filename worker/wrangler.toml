@@ -1,0 +1,20 @@
+# GoodJob 동기화 서버 (Cloudflare Worker)
+# 배포:  cd worker && npx wrangler deploy
+# 비밀값(저장소에 넣지 않음):
+#   npx wrangler secret put APP_PASSWORD     # 사이트 비밀번호
+#   npx wrangler secret put SESSION_SECRET   # 아무 긴 임의 문자열 (바꾸면 모든 기기가 다시 로그인)
+name = "goodjob-sync"
+main = "src/index.js"
+compatibility_date = "2026-10-01"
+workers_dev = true
+
+[vars]
+ALLOWED_ORIGINS = "https://imjisukim0712-bit.github.io,http://localhost:8765"
+GITHUB_REPO = "imjisukim0712-bit/goodjob"
+GITHUB_BRANCH = "main"
+GITHUB_WORKFLOW = "update.yml"
+DATA_PATH = "site/data/jobs.json"
+
+[[kv_namespaces]]
+binding = "KV"
+id = "c72708f5e3d24857891cc24cd5efc839"

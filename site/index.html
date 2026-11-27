@@ -8,7 +8,19 @@
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%234c6ef5'/%3E%3Cpath d='M18 33l9 9 19-20' stroke='white' stroke-width='7' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="style.css">
 </head>
-<body>
+<body class="locked">
+  <div class="lock" id="lock">
+    <form class="lock-card" id="lockForm" autocomplete="on">
+      <span class="logo" aria-hidden="true">✓</span>
+      <h1>GoodJob</h1>
+      <p>비밀번호를 입력하세요</p>
+      <input type="text" name="username" value="goodjob" autocomplete="username" hidden>
+      <input type="password" id="pin" name="password" inputmode="numeric" autocomplete="current-password" aria-label="비밀번호" maxlength="64">
+      <button class="btn primary" id="lockBtn" type="submit">들어가기</button>
+      <p class="lock-err" id="lockErr" role="alert"></p>
+    </form>
+  </div>
+
   <header class="topbar">
     <div class="brand">
       <span class="logo" aria-hidden="true">✓</span>
@@ -19,6 +31,7 @@
     </div>
     <div class="status" id="status" aria-live="polite">불러오는 중…</div>
     <div class="top-actions">
+      <span class="sync" id="sync" aria-live="polite"></span>
       <button class="btn primary" id="btnUpdate" type="button">↻ 지금 업데이트</button>
       <button class="btn icon" id="btnSettings" type="button" title="설정" aria-label="설정">⚙</button>
     </div>
@@ -144,7 +157,8 @@
     <form method="dialog" class="dlg">
       <h2>설정</h2>
       <h3>‘지금 업데이트’ 버튼 연결</h3>
-      <p>이 버튼은 GitHub에서 수집 작업(Actions)을 바로 실행합니다. 처음 한 번만 GitHub 토큰을 넣어 주세요. 토큰은 <b>이 브라우저에만</b> 저장되고 GitHub 외 다른 곳으로 보내지 않습니다.</p>
+      <p>이 버튼은 GitHub에서 수집 작업(Actions)을 바로 실행합니다. GitHub 토큰을 <b>한 번만</b> 연결하면 동기화 서버에 보관돼서 어느 기기에서든 쓸 수 있어요. 토큰은 화면에 다시 보여 주지 않아요.</p>
+      <p class="token-status" id="tokenStatus"></p>
       <ol class="steps">
         <li><a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">토큰 만들기 페이지</a>를 엽니다 (Fine-grained token).</li>
         <li><b>Repository access</b> → Only select repositories → <code id="repoName1"></code></li>
@@ -154,7 +168,11 @@
       <label class="field">GitHub 토큰
         <input type="password" id="token" placeholder="github_pat_…" autocomplete="off">
       </label>
+      <div class="row gap"><button class="btn small ghost" type="button" id="btnTokenRemove">토큰 연결 해제</button></div>
       <p class="hint">토큰 없이도 <a id="actionsLink" target="_blank" rel="noopener">GitHub Actions 페이지</a>에서 <b>Run workflow</b>를 눌러 업데이트할 수 있어요.</p>
+      <h3>동기화</h3>
+      <p>지원함·숨김·열어봄 표시, 프리셋, 내 태그는 비밀번호로 잠긴 서버에 저장돼서 어느 기기에서든 같게 보여요.</p>
+      <div class="row gap"><button class="btn small ghost" type="button" id="btnLogout">이 기기에서 로그아웃</button></div>
       <h3>기록 초기화</h3>
       <div class="row gap">
         <button class="btn small ghost" type="button" id="btnClearOpened">‘열어봄’ 표시 지우기</button>
@@ -163,7 +181,7 @@
       </div>
       <div class="dlg-actions">
         <button class="btn ghost" value="cancel">닫기</button>
-        <button class="btn primary" id="btnTokenSave" value="save">저장</button>
+        <button class="btn primary" id="btnTokenSave" value="save">토큰 저장</button>
       </div>
     </form>
   </dialog>

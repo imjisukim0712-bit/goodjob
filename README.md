@@ -3,7 +3,28 @@
 게임잡의 **게임기획** 공고를 매일 오전 10시에 전부 모아서 장르·플랫폼·기획 직무별로 분류하고,
 원하는 조건의 공고를 **한 번에 새 탭으로 열거나 엑셀로 받는** 사이트입니다.
 
-사이트 주소 (배포 후): **https://imjisukim0712-bit.github.io/goodjob/**
+사이트 주소: **https://imjisukim0712-bit.github.io/goodjob/** (비밀번호로 잠겨 있어요)
+
+## 비밀번호 · 동기화
+
+- 사이트에 들어가면 비밀번호를 물어요. 한 번 들어간 기기는 로그아웃(⚙ 설정)하기 전까지 다시 묻지 않아요.
+- **다 동기화돼요**: 지원함·숨김·열어봄 표시, 프리셋, 내 태그, 지금 보고 있는 필터·검색어·정렬, 펼친 분류,
+  한 번에 여는 탭 개수, GitHub 토큰(업데이트 버튼). PC에서 체크하고 휴대폰으로 열어도 그대로예요.
+- 다른 기기에서 바꾼 내용은 이 탭으로 돌아올 때 받아 와요. 오프라인일 때 바꾼 건 이 브라우저에 보관했다가 연결되면 보내요.
+- 북마크·공유 링크(주소 뒤 `#…`)로 열면 링크에 담긴 필터가 우선이고, 그게 다른 기기에도 이어져요.
+- 체크박스 선택(이번에 열/내보낼 공고 고르기)만 기기마다 따로예요.
+- 비밀번호를 10번 틀리면 그 인터넷 주소(IP)에서는 1시간 동안 로그인할 수 없어요.
+
+동기화 서버는 `worker/` 폴더의 Cloudflare Worker(`goodjob-sync`)예요. 비밀번호는 저장소에 없고 Cloudflare 비밀값으로만 보관돼요.
+비밀번호를 바꾸려면:
+
+```bash
+cd worker && npx wrangler secret put APP_PASSWORD
+```
+
+바꾸면 모든 기기가 새 비밀번호로 다시 로그인해야 해요.
+
+> 공고 목록 자체(`site/data/jobs.json`)는 게임잡에 공개된 정보이고 저장소가 공개라서, 잠금은 **내 기록**(지원·숨김·프리셋·토큰)을 지키는 용도예요.
 
 ## 이렇게 씁니다
 
@@ -35,9 +56,9 @@
 2. 저장소 **Settings → Pages → Build and deployment → Source** 를 **GitHub Actions** 로 바꿉니다.
 3. **Actions** 탭 → `공고 수집 및 사이트 배포` → **Run workflow** 로 첫 배포를 합니다.
    이후로는 매일 오전 10시 무렵 자동으로 수집·배포됩니다.
-4. (선택) 사이트 오른쪽 위 **⚙ 설정**에 GitHub 토큰을 넣으면 **지금 업데이트** 버튼이 바로 수집을 실행합니다.
+4. (선택) 사이트 오른쪽 위 **⚙ 설정**에 GitHub 토큰을 한 번 넣으면 **지금 업데이트** 버튼이 바로 수집을 실행합니다.
    - [토큰 만들기](https://github.com/settings/personal-access-tokens/new) → Repository access: `goodjob`만 → Permissions: **Actions: Read and write**
-   - 토큰은 그 브라우저에만 저장됩니다. 토큰 없이도 Actions 탭의 Run workflow로 업데이트할 수 있어요.
+   - 토큰은 동기화 서버에 보관돼서 어느 기기에서든 버튼이 동작해요. 토큰 없이도 Actions 탭의 Run workflow로 업데이트할 수 있어요.
 
 ## 구조
 
@@ -47,8 +68,9 @@ site/                         GitHub Pages로 배포되는 정적 사이트
   index.html · style.css · app.js
   taxonomy.js                 분류 규칙 (장르·플랫폼·직무 태그와 검색어)
   xlsx.js                     엑셀 파일 생성 (외부 라이브러리 없음)
-  config.js                   저장소 이름 등 설정
+  config.js                   저장소 이름, 동기화 서버 주소
   data/jobs.json              수집된 공고 (워크플로가 매일 갱신)
+worker/                       동기화 서버 (Cloudflare Worker + KV): 로그인·기록 저장·업데이트 실행
 .github/workflows/update.yml  매일 09:50 KST 수집 → 커밋 → Pages 배포
 tests/classify_report.js      분류 결과 점검 도구
 ```

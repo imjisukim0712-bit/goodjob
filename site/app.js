@@ -109,7 +109,10 @@
   var openedEvidence = new Set();
   var marks = { applied: LS.get('applied', {}), hidden: LS.get('hidden', {}), opened: LS.get('opened', {}) };
   var customTags = LS.get('custom', []);
+  var presetsList = LS.get('presets', []);
   var expanded = new Set(LS.get('expanded', ['casual']));
+  var batchSize = LS.get('batch', '0');
+  var keepLinkView = !!location.hash; // 링크(#…)로 열었으면 첫 동기화 때 서버의 필터 대신 링크의 필터를 쓴다
   var since = '';
   var updating = false;
 
@@ -152,11 +155,200 @@
     if (s.sort !== 'reg') p.set('sort', s.sort);
     return p.toString();
   }
-  function commit() {
-    LS.set('state', state);
+  function syncHash() {
     var h = stateToHash(state);
     history.replaceState(null, '', location.pathname + location.search + (h ? '#' + h : ''));
+  }
+  function commit() {
+    LS.set('state', state);
+    syncHash();
+    if (API && started) change({ op: 'replace', key: 'view', value: viewSnapshot() });
     render();
+  }
+
+  // ───────────────────────────────── 동기화 서버 (로그인 · 기록 동기화)
+  // 지원함·숨김·열어봄 표시, 프리셋, 내 태그는 서버(Cloudflare Worker)에 저장해 어느 기기에서든 같게 보인다.
+  // 바꿀 때마다 '작업(op)'을 큐에 넣고 모아서 보낸다. 서버에 못 보낸 작업은 이 브라우저에 남아 있다가 다시 보낸다.
+  var API = (CFG.syncApi || '').replace(/\/+$/, '');
+  var syncQueue = LS.get('syncQueue', []);
+  var syncTimer = null, syncBusy = false, started = false;
+
+  function session() { return LS.get('session', ''); }
+  async function api(path, opt) {
+    opt = opt || {};
+    var res = await fetch(API + path, Object.assign({}, opt, {
+      headers: Object.assign({ 'Content-Type': 'application/json', Authorization: 'Bearer ' + session() }, opt.headers || {}),
+      cache: 'no-store',
+    }));
+    if (res.status === 401) { lockApp('다시 로그인해 주세요'); throw new Error('로그인이 필요해요'); }
+    return res;
+  }
+  function setSync(kind) {
+    var el = $('#sync');
+    if (!el) return;
+    var t = { ok: ['☁ 동기화됨', '모든 기기에 저장됐어요'], pending: ['☁ 저장 중…', '서버에 저장하는 중'],
+      error: ['⚠ 동기화 대기', '서버에 연결하지 못했어요. 이 브라우저에 보관했다가 다시 보내요'], local: ['', ''] }[kind];
+    el.textContent = t[0];
+    el.title = t[1];
+    el.className = 'sync ' + kind;
+  }
+  function cacheLocal() {
+    LS.set('applied', marks.applied);
+    LS.set('hidden', marks.hidden);
+    LS.set('opened', marks.opened);
+    LS.set('presets', presetsList);
+    LS.set('custom', customTags);
+    LS.set('state', state);
+    LS.set('expanded', Array.from(expanded));
+    LS.set('batch', batchSize);
+  }
+  function applyOpLocal(o) {
+    if (marks[o.key]) {
+      if (o.op === 'set') marks[o.key][o.id] = o.value;
+      else if (o.op === 'del') delete marks[o.key][o.id];
+      else if (o.op === 'clear') marks[o.key] = {};
+    } else if (o.op === 'replace' && o.key === 'presets') presetsList = o.value;
+    else if (o.op === 'replace' && o.key === 'custom') customTags = o.value;
+    else if (o.op === 'replace' && o.key === 'view') state = normState(o.value);
+    else if (o.op === 'replace' && o.key === 'prefs') {
+      expanded = new Set(o.value.expanded || []);
+      batchSize = String(o.value.batch || '0');
+    }
+  }
+  /** 기록을 바꾸는 유일한 통로: 화면에 바로 반영하고 서버에 보낼 작업으로 쌓는다 */
+  function change(ops) {
+    ops = [].concat(ops);
+    ops.forEach(applyOpLocal);
+    cacheLocal();
+    if (!API) return;
+    ops.forEach(function (o) {
+      if (o.op === 'replace') syncQueue = syncQueue.filter(function (q) { return !(q.op === 'replace' && q.key === o.key); });
+      syncQueue.push(o);
+    });
+    LS.set('syncQueue', syncQueue);
+    setSync('pending');
+    clearTimeout(syncTimer);
+    syncTimer = setTimeout(flushSync, 600);
+  }
+  function viewSnapshot() { return JSON.parse(JSON.stringify(state)); }
+  function savePrefs() { change({ op: 'replace', key: 'prefs', value: { expanded: Array.from(expanded), batch: batchSize } }); }
+  function setMark(kind, id, on) { change(on ? { op: 'set', key: kind, id: id, value: todayStr() } : { op: 'del', key: kind, id: id }); }
+  function savePresetsList(list) { change({ op: 'replace', key: 'presets', value: list }); }
+  function saveCustomTags(list) { change({ op: 'replace', key: 'custom', value: list }); }
+
+  function applyServerState(s) {
+    var d = (s && s.data) || {};
+    var beforeCustom = JSON.stringify(customTags);
+    marks.applied = d.applied || {};
+    marks.hidden = d.hidden || {};
+    marks.opened = d.opened || {};
+    presetsList = d.presets || [];
+    customTags = d.custom || [];
+    if (d.view && !keepLinkView) state = normState(d.view);
+    if (d.prefs && d.prefs.expanded) expanded = new Set(d.prefs.expanded);
+    if (d.prefs && d.prefs.batch != null) batchSize = String(d.prefs.batch);
+    syncQueue.forEach(applyOpLocal); // 아직 못 보낸 변경은 다시 얹는다
+    if (keepLinkView) {
+      keepLinkView = false;
+      change({ op: 'replace', key: 'view', value: viewSnapshot() });
+    }
+    cacheLocal();
+    if (tax) {
+      if (JSON.stringify(customTags) !== beforeCustom) rebuildTaxonomy();
+      syncHash();
+      render();
+    }
+  }
+  async function flushSync(keepalive) {
+    if (!API || syncBusy || !syncQueue.length || !session()) return;
+    syncBusy = true;
+    var ops = syncQueue.slice();
+    var ok = false;
+    try {
+      var r = await api('/api/state/ops', { method: 'POST', body: JSON.stringify({ ops: ops }), keepalive: !!keepalive });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      syncQueue = syncQueue.slice(ops.length);
+      LS.set('syncQueue', syncQueue);
+      applyServerState(await r.json());
+      ok = true;
+      setSync(syncQueue.length ? 'pending' : 'ok');
+    } catch (e) {
+      setSync('error');
+      clearTimeout(syncTimer);
+      syncTimer = setTimeout(flushSync, 15000);
+    } finally {
+      syncBusy = false;
+    }
+    if (ok && syncQueue.length) flushSync();
+  }
+  async function pullSync() {
+    if (!API || !session()) return;
+    if (syncQueue.length) return flushSync();
+    try {
+      var r = await api('/api/state');
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      applyServerState(await r.json());
+      setSync('ok');
+    } catch (e) { setSync('error'); }
+  }
+  // 처음 로그인한 브라우저: 동기화 전에 이 브라우저에만 있던 기록을 서버로 합친다
+  async function firstSync() {
+    try {
+      var r = await api('/api/state');
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      var srv = await r.json(), d = srv.data, ops = [];
+      ['applied', 'hidden', 'opened'].forEach(function (k) {
+        Object.keys(marks[k]).forEach(function (id) { if (!(id in d[k])) ops.push({ op: 'set', key: k, id: id, value: marks[k][id] }); });
+      });
+      var names = d.presets.map(function (x) { return x.name; });
+      var morePresets = presetsList.filter(function (x) { return names.indexOf(x.name) < 0; });
+      if (morePresets.length) ops.push({ op: 'replace', key: 'presets', value: d.presets.concat(morePresets) });
+      var ids = d.custom.map(function (x) { return x.id; });
+      var moreCustom = customTags.filter(function (x) { return ids.indexOf(x.id) < 0; });
+      if (moreCustom.length) ops.push({ op: 'replace', key: 'custom', value: d.custom.concat(moreCustom) });
+      syncQueue = syncQueue.concat(ops);
+      LS.set('syncQueue', syncQueue);
+      LS.set('synced', true);
+      applyServerState(srv);
+      if (syncQueue.length) flushSync(); else setSync('ok');
+    } catch (e) { setSync('error'); }
+  }
+
+  // ───────────────────────────────── 잠금 화면
+  function lockApp(msg) {
+    LS.set('session', '');
+    document.body.classList.add('locked');
+    $('#lockErr').textContent = msg || '';
+    $('#pin').value = '';
+    setTimeout(function () { $('#pin').focus(); }, 30);
+  }
+  async function login(pw) {
+    var btn = $('#lockBtn');
+    btn.disabled = true;
+    $('#lockErr').textContent = '';
+    try {
+      var r = await fetch(API + '/api/login', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: pw }),
+      });
+      var b = await r.json().catch(function () { return {}; });
+      if (r.status === 429) throw new Error('비밀번호를 너무 많이 틀렸어요. 1시간 뒤에 다시 해 주세요.');
+      if (!r.ok || !b.token) throw new Error('비밀번호가 틀렸어요' + (b.left != null ? ' (남은 횟수 ' + b.left + '번)' : ''));
+      LS.set('session', b.token);
+      document.body.classList.remove('locked');
+      if (!started) startApp(); else firstSync();
+    } catch (e) {
+      $('#lockErr').textContent = e.message === 'Failed to fetch' ? '서버에 연결하지 못했어요. 잠시 뒤 다시 해 주세요.' : e.message;
+      $('#pin').select();
+    } finally {
+      btn.disabled = false;
+    }
+  }
+  function startApp() {
+    started = true;
+    document.body.classList.remove('locked');
+    loadData(false);
+    if (!API) { setSync('local'); return; }
+    if (!LS.get('synced', false)) firstSync(); else { setSync(syncQueue.length ? 'pending' : 'ok'); pullSync(); }
   }
 
   // ───────────────────────────────── 분류
@@ -398,8 +590,9 @@
       b.setAttribute('aria-checked', on);
     });
     $('#lvlHint').textContent = LVL_HINT[state.lvl];
-    $('#q').value = state.q;
+    if (document.activeElement !== $('#q')) $('#q').value = state.q; // 입력 중이면 건드리지 않는다
     ['career', 'edu', 'reg', 'sort'].forEach(function (k) { $('#' + k).value = state[k]; });
+    $('#batch').value = batchSize;
     ['hideExpired', 'hideApplied', 'showHidden'].forEach(function (k) { $('#' + k).checked = !!state[k]; });
 
     var n = r.res.length, s = selected.size;
@@ -427,7 +620,7 @@
   }
 
   // ───────────────────────────────── 프리셋
-  function userPresets() { return LS.get('presets', []); }
+  function userPresets() { return presetsList; }
   function renderPresets() {
     var sel = $('#presetSelect');
     var all = BUILTIN_PRESETS.concat(userPresets());
@@ -458,7 +651,7 @@
     var s = Object.assign({}, state);
     delete s.preset;
     list.push({ name: name, state: s });
-    LS.set('presets', list);
+    savePresetsList(list);
     state.preset = name;
     commit();
     toast('저장했어요: ' + name);
@@ -466,7 +659,7 @@
   function deletePreset() {
     var name = state.preset;
     if (!name || !confirm('‘' + name + '’ 프리셋을 삭제할까요?')) return;
-    LS.set('presets', userPresets().filter(function (p) { return p.name !== name; }));
+    savePresetsList(userPresets().filter(function (p) { return p.name !== name; }));
     state.preset = '';
     commit();
   }
@@ -480,13 +673,12 @@
   // ───────────────────────────────── 새 탭으로 열기
   function markOpened(ids) {
     var now = todayStr();
-    ids.forEach(function (id) { marks.opened[id] = now; });
-    LS.set('opened', marks.opened);
+    change(ids.map(function (id) { return { op: 'set', key: 'opened', id: id, value: now }; }));
   }
   function openTabs() {
     var list = targets();
     if (!list.length) { toast('열 공고가 없어요'); return; }
-    var batch = Number($('#batch').value) || 0;
+    var batch = Number(batchSize) || 0;
     var fresh = list.filter(function (j) { return !marks.opened[j.id]; });
     if (!fresh.length) {
       if (!confirm('모두 이미 열어본 공고예요. 처음부터 다시 열까요?')) return;
@@ -538,50 +730,34 @@
     toast('엑셀 ' + list.length + '건 저장');
   }
 
-  // ───────────────────────────────── 업데이트 (GitHub Actions 실행)
-  function gh(path, opt) {
-    opt = opt || {};
-    var headers = Object.assign({
-      Accept: 'application/vnd.github+json',
-      'X-GitHub-Api-Version': '2022-11-28',
-      Authorization: 'Bearer ' + LS.get('token', ''),
-    }, opt.headers || {});
-    return fetch('https://api.github.com/repos/' + repo() + path, Object.assign({}, opt, { headers: headers }));
-  }
+  // ───────────────────────────────── 업데이트 (동기화 서버가 GitHub Actions 실행)
   function actionsUrl() { return 'https://github.com/' + repo() + '/actions/workflows/' + (CFG.workflow || 'update.yml'); }
 
   async function runUpdate() {
     if (updating) return;
-    if (!LS.get('token', '')) { openSettings(); toast('업데이트 버튼을 쓰려면 GitHub 토큰을 한 번 넣어 주세요', 4000); return; }
+    if (!API) { window.open(actionsUrl(), '_blank'); return; }
     updating = true;
     var btn = $('#btnUpdate');
     btn.disabled = true;
     var t0 = Date.now();
     var timer = setInterval(function () {
-      var s = Math.round((Date.now() - t0) / 1000);
-      renderStatus('수집 중… ' + Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0') + ' (보통 1~3분)');
+      var sec = Math.round((Date.now() - t0) / 1000);
+      renderStatus('수집 중… ' + Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0') + ' (보통 1~3분)');
     }, 1000);
+    var needToken = false;
     try {
-      var wf = encodeURIComponent(CFG.workflow || 'update.yml');
-      var r = await gh('/actions/workflows/' + wf + '/dispatches', {
-        method: 'POST', body: JSON.stringify({ ref: CFG.branch || 'main' }),
-      });
-      if (r.status === 401 || r.status === 403) throw new Error('토큰 권한이 없어요 (Actions: Read and write 필요)');
-      if (r.status === 404) throw new Error('저장소나 워크플로를 찾지 못했어요 (' + repo() + ')');
-      if (!r.ok) throw new Error('실행 요청 실패 (' + r.status + ')');
-      var runId = null;
-      try { var body = await r.json(); runId = body && body.workflow_run_id; } catch (e) { /* 204: 본문 없음 */ }
-
-      var run = null;
+      var r = await api('/api/update', { method: 'POST' });
+      var b = await r.json().catch(function () { return {}; });
+      if (r.status === 409) { needToken = true; throw new Error('GitHub 토큰이 아직 연결되지 않았어요'); }
+      if (!r.ok) throw new Error(b.status === 401 || b.status === 403 ? '토큰 권한이 없어요 (Actions: Read and write 필요)' : '실행 요청 실패 (' + (b.status || r.status) + ')');
+      var runId = b.runId || null, run = null;
       for (var i = 0; i < 160; i++) {
         await sleep(i < 4 ? 3000 : 5000);
-        if (runId) {
-          run = await (await gh('/actions/runs/' + runId)).json();
-        } else {
-          var list = await (await gh('/actions/workflows/' + wf + '/runs?event=workflow_dispatch&per_page=5')).json();
-          run = (list.workflow_runs || []).find(function (x) { return new Date(x.created_at).getTime() >= t0 - 60000; }) || null;
-          if (run) runId = run.id;
-        }
+        var q = runId ? '?runId=' + runId : '?since=' + encodeURIComponent(new Date(t0).toISOString());
+        var sr = await api('/api/update/status' + q);
+        if (!sr.ok) continue;
+        run = (await sr.json()).run;
+        if (run && !runId) runId = run.id;
         if (run && run.status === 'completed') break;
       }
       if (!run || run.status !== 'completed') throw new Error('시간이 오래 걸려요. GitHub Actions 페이지에서 확인해 주세요');
@@ -589,8 +765,11 @@
       await loadData(true);
       toast('업데이트 완료! 공고 ' + data.meta.count + '건' + (data.meta.newToday ? ', 새 공고 ' + data.meta.newToday + '건' : ''), 4000);
     } catch (e) {
-      toast('업데이트 실패: ' + e.message, 6000);
-      if (confirm('업데이트 실패: ' + e.message + '\n\nGitHub Actions 페이지를 열어 확인할까요?')) window.open(actionsUrl(), '_blank');
+      if (needToken) { openSettings(); toast('설정에서 GitHub 토큰을 한 번 연결해 주세요. 그다음부터는 어느 기기에서든 업데이트할 수 있어요', 6000); }
+      else {
+        toast('업데이트 실패: ' + e.message, 6000);
+        if (confirm('업데이트 실패: ' + e.message + '\n\nGitHub Actions 페이지를 열어 확인할까요?')) window.open(actionsUrl(), '_blank');
+      }
     } finally {
       clearInterval(timer);
       updating = false;
@@ -601,11 +780,9 @@
 
   // ───────────────────────────────── 데이터 로드
   async function fetchJson(fresh) {
-    if (fresh && LS.get('token', '') && repo()) {
+    if (fresh && API && session()) {
       try {
-        var r = await gh('/contents/' + (CFG.dataPath || 'site/data/jobs.json') + '?ref=' + encodeURIComponent(CFG.branch || 'main'), {
-          headers: { Accept: 'application/vnd.github.raw+json' }, cache: 'no-store',
-        });
+        var r = await api('/api/jobs'); // Pages 캐시를 거치지 않은 최신 데이터
         if (r.ok) return await r.json();
       } catch (e) { /* 아래 방법으로 */ }
     }
@@ -629,10 +806,24 @@
 
   // ───────────────────────────────── 대화상자
   function openSettings() {
-    $('#token').value = LS.get('token', '');
+    $('#token').value = '';
     $('#repoName1').textContent = repo() || '(저장소)';
     $('#actionsLink').href = actionsUrl();
+    $('#tokenStatus').textContent = '확인 중…';
     $('#dlgSettings').showModal();
+    if (!API) { $('#tokenStatus').textContent = '동기화 서버가 설정되지 않았어요'; return; }
+    api('/api/github-token').then(function (r) { return r.json(); }).then(function (b) {
+      $('#tokenStatus').innerHTML = b.configured ? '<b class="inc-text">✓ 연결됨</b> — 어느 기기에서든 ‘지금 업데이트’를 쓸 수 있어요. 바꾸려면 새 토큰을 넣으세요.'
+        : '<b class="exc-text">연결 안 됨</b> — 아래 순서대로 토큰을 한 번만 넣어 주세요.';
+    }).catch(function () { $('#tokenStatus').textContent = '서버에 연결하지 못했어요'; });
+  }
+  async function saveToken(v) {
+    try {
+      var r = await api('/api/github-token', { method: 'POST', body: JSON.stringify({ token: v }) });
+      var b = await r.json().catch(function () { return {}; });
+      if (!r.ok) throw new Error(b.status === 401 || b.status === 403 || b.status === 404 ? '토큰 권한을 확인해 주세요 (goodjob 저장소, Actions 읽기·쓰기)' : '저장 실패 (' + (b.status || r.status) + ')');
+      toast(b.configured ? '토큰을 연결했어요. 이제 어느 기기에서든 ‘지금 업데이트’가 돼요' : '토큰 연결을 해제했어요', 4000);
+    } catch (e) { toast(e.message, 5000); }
   }
   function renderCustomList() {
     $('#customList').innerHTML = customTags.length ? customTags.map(function (c) {
@@ -641,8 +832,7 @@
     }).join('') : '<li><small>아직 만든 태그가 없어요.</small></li>';
   }
   function deleteCustom(id) {
-    customTags = customTags.filter(function (c) { return c.id !== id; });
-    LS.set('custom', customTags);
+    saveCustomTags(customTags.filter(function (c) { return c.id !== id; }));
     rebuildTaxonomy();
     renderCustomList();
     commit();
@@ -657,7 +847,7 @@
       if (b.dataset.toggle) {
         var id = b.dataset.toggle;
         if (expanded.has(id)) expanded.delete(id); else expanded.add(id);
-        LS.set('expanded', Array.from(expanded));
+        savePrefs();
         render();
         return;
       }
@@ -669,7 +859,7 @@
         // 상위 분류를 포함하면 하위 분류를 펼쳐서 바로 뺄 수 있게
         if (state.inc.indexOf(inc) >= 0 && tax.byId[inc].children.length && !expanded.has(inc)) {
           expanded.add(inc);
-          LS.set('expanded', Array.from(expanded));
+          savePrefs();
         }
       } else if (exc) {
         state.inc = state.inc.filter(function (x) { return x !== exc; });
@@ -721,25 +911,23 @@
       if (b.dataset.ev) { var id = b.dataset.ev; if (openedEvidence.has(id)) openedEvidence.delete(id); else openedEvidence.add(id); render(); return; }
       if (b.dataset.applied) {
         var a = b.dataset.applied;
-        if (marks.applied[a]) delete marks.applied[a]; else marks.applied[a] = todayStr();
-        LS.set('applied', marks.applied);
+        setMark('applied', a, !marks.applied[a]);
         render();
         return;
       }
       if (b.dataset.hide) {
         var h = b.dataset.hide;
-        if (marks.hidden[h]) delete marks.hidden[h]; else marks.hidden[h] = todayStr();
-        LS.set('hidden', marks.hidden);
+        setMark('hidden', h, !marks.hidden[h]);
         render();
       }
     });
 
+    $('#batch').addEventListener('change', function (e) { batchSize = e.target.value; savePrefs(); });
     $('#btnOpen').addEventListener('click', openTabs);
     $('#btnExcel').addEventListener('click', exportExcel);
     $('#btnMarkApplied').addEventListener('click', function () {
       var now = todayStr();
-      selected.forEach(function (id) { marks.applied[id] = now; });
-      LS.set('applied', marks.applied);
+      change(Array.from(selected).map(function (id) { return { op: 'set', key: 'applied', id: id, value: now }; }));
       toast(selected.size + '건을 지원함으로 표시했어요');
       selected.clear();
       render();
@@ -749,15 +937,18 @@
     $('#btnSettings').addEventListener('click', openSettings);
     $('#btnTokenSave').addEventListener('click', function () {
       var v = $('#token').value.trim();
-      LS.set('token', v);
-      toast(v ? '토큰을 저장했어요. 이제 ‘지금 업데이트’를 누르면 바로 수집해요' : '토큰을 지웠어요');
+      if (v) saveToken(v);
     });
-    $('#btnClearOpened').addEventListener('click', function () { marks.opened = {}; LS.set('opened', {}); render(); toast('‘열어봄’ 표시를 지웠어요'); });
+    $('#btnTokenRemove').addEventListener('click', function () {
+      if (confirm('GitHub 토큰 연결을 해제할까요? (모든 기기에서 ‘지금 업데이트’가 꺼져요)')) saveToken('');
+    });
+    $('#btnLogout').addEventListener('click', function () { $('#dlgSettings').close(); lockApp('로그아웃했어요'); });
+    $('#btnClearOpened').addEventListener('click', function () { change({ op: 'clear', key: 'opened' }); render(); toast('‘열어봄’ 표시를 지웠어요'); });
     $('#btnClearApplied').addEventListener('click', function () {
-      if (!confirm('지원함 표시를 모두 지울까요?')) return;
-      marks.applied = {}; LS.set('applied', {}); render(); toast('지원함 표시를 지웠어요');
+      if (!confirm('지원함 표시를 모두 지울까요? (모든 기기에서 지워져요)')) return;
+      change({ op: 'clear', key: 'applied' }); render(); toast('지원함 표시를 지웠어요');
     });
-    $('#btnClearHidden').addEventListener('click', function () { marks.hidden = {}; LS.set('hidden', {}); render(); toast('숨긴 공고를 되돌렸어요'); });
+    $('#btnClearHidden').addEventListener('click', function () { change({ op: 'clear', key: 'hidden' }); render(); toast('숨긴 공고를 되돌렸어요'); });
 
     $('#presetSelect').addEventListener('change', function (e) { applyPreset(e.target.value); });
     $('#btnPresetSave').addEventListener('click', savePreset);
@@ -778,8 +969,7 @@
       var label = $('#customLabel').value.trim();
       var words = $('#customWords').value.split(',').map(function (w) { return w.trim(); }).filter(Boolean);
       if (!label || !words.length) { toast('태그 이름과 단어를 넣어 주세요'); return; }
-      customTags.push({ id: 'c' + Date.now().toString(36), label: label, words: words });
-      LS.set('custom', customTags);
+      saveCustomTags(customTags.concat([{ id: 'c' + Date.now().toString(36), label: label, words: words }]));
       $('#customLabel').value = '';
       $('#customWords').value = '';
       rebuildTaxonomy();
@@ -797,9 +987,20 @@
       this.setAttribute('aria-expanded', open);
       this.textContent = open ? '필터 닫기' : '필터 열기';
     });
+    $('#lockForm').addEventListener('submit', function (e) {
+      e.preventDefault();
+      var pw = $('#pin').value.trim();
+      if (pw) login(pw);
+    });
+    // 다른 기기에서 바꾼 기록을 탭으로 돌아올 때 받아 오고, 탭을 떠날 때 남은 변경을 보낸다
+    document.addEventListener('visibilitychange', function () {
+      if (!started || !session()) return;
+      if (document.visibilityState === 'visible') pullSync();
+      else flushSync(true);
+    });
     window.addEventListener('hashchange', function () {
       var s = stateFromHash();
-      if (s) { state = normState(Object.assign({}, DEFAULT_STATE, { sort: state.sort }, s)); render(); }
+      if (s) { state = normState(Object.assign({}, DEFAULT_STATE, { sort: state.sort }, s)); commit(); }
     });
   }
 
@@ -807,5 +1008,6 @@
   // 주소(#…)에 조건이 있으면 그 링크의 조건을, 없으면 지난번 조건을 쓴다
   state = normState(Object.assign({}, DEFAULT_STATE, stateFromHash() || LS.get('state', {})));
   bind();
-  loadData(false);
+  if (!API || session()) startApp(); // 동기화 서버가 없으면 이 브라우저에만 저장하는 모드
+  else lockApp();
 })();
