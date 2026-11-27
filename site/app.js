@@ -16,6 +16,8 @@
       state: { inc: ['idle', 'growth', 'defense'], exc: ['nonplan'], lvl: 2 } },
     { name: '예시: 캐주얼 전체 − 퍼즐', builtin: true,
       state: { inc: ['casual'], exc: ['puzzle', 'nonplan'], lvl: 2 } },
+    { name: '예시: 제너럴리스트·AI 빌더', builtin: true,
+      state: { inc: ['generalist'], exc: ['nonplan'], lvl: 2 } },
   ];
   var DEFAULT_STATE = {
     inc: [], exc: [], lvl: 2, q: '', career: '', edu: '', reg: '', regions: [], employs: [],
@@ -309,6 +311,8 @@
     if (d === 0) return '<span class="dday soon">오늘 마감</span>';
     return '<span class="dday' + (d <= 3 ? ' soon' : '') + '">D-' + d + '</span><div class="meta">' + job.deadlineDate.slice(5).replace('-', '/') + '</div>';
   }
+  // 게임기획이 아닌 직종에서 '제너럴리스트·AI 빌더'로 골라 온 공고
+  function isOtherDuty(job) { return job.duties && job.duties.length && job.duties.indexOf('게임기획') < 0; }
   function isNew(job) {
     var up = (data.meta.updatedAt || '').slice(0, 10);
     return job.firstSeen && job.firstSeen === up && job.firstSeen > since;
@@ -343,6 +347,7 @@
         (marks.applied[j.id] ? '<span class="badge applied">지원함</span>' : '') +
         (marks.opened[j.id] && !marks.applied[j.id] ? '<span class="badge opened">열어봄</span>' : '') +
         '<div class="meta">' + esc(j.company) + ' · ' + esc((j.devices || []).filter(function (d) { return d !== '관련없음'; }).join(', ') || '-') +
+        (isOtherDuty(j) ? ' · <span class="duty">' + esc(j.duties.join(', ')) + '</span>' : '') +
         (j.regDate ? ' · ' + esc(j.regDate.slice(5).replace('-', '/')) + ' 등록' : '') + ' · ' + esc(j.employ || '') + '</div>' +
         '<div class="tags">' + chips + '</div></div>' +
         '<div class="c"><span class="cell-label">경력</span>' + esc(j.career) + '</div>' +
@@ -413,8 +418,10 @@
     if (extra) { el.innerHTML = '<span class="running">' + esc(extra) + '</span>'; return; }
     if (!m.updatedAt) { el.textContent = '데이터 없음'; return; }
     var hours = (Date.now() - new Date(m.updatedAt)) / 3600000;
+    var others = data.jobs.filter(isOtherDuty).length;
     el.innerHTML = '마지막 업데이트 <b>' + esc(fmtDateTime(m.updatedAt)) + '</b> (' + ago(m.updatedAt) + ', ' +
-      (m.trigger === 'schedule' ? '매일 자동' : '수동') + ') · 게임기획 공고 <b>' + m.count + '</b>건' +
+      (m.trigger === 'schedule' ? '매일 자동' : '수동') + ') · 게임기획 공고 <b>' + (m.count - others) + '</b>건' +
+      (others ? ' + 다른 직종 제너럴·AI 빌더 <b>' + others + '</b>건' : '') +
       (m.newToday ? ' · 새 공고 <b>' + m.newToday + '</b>건' : '') +
       (hours > 27 ? ' <span class="stale">· 하루 넘게 업데이트가 없어요</span>' : '');
   }

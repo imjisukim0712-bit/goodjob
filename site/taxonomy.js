@@ -145,6 +145,21 @@
       terms: ['웹\\s?게임', 'html5', '브라우저\\s?게임', '인스턴트\\s?게임'] },
 
     // ───────────── 기획 직무 (제목·키워드 위주, 본문은 1점)
+    // 한 사람에게 기획·개발·AI 활용 등 여러 역량을 요구하는 포지션 (AI 네이티브 PD, AI 프로덕트 빌더, 제너럴 기획 등)
+    // scraper/gamejob.py의 EXTRA_TITLE_RE와 맞춰 둘 것 (다른 직종에서 이 포지션만 골라 수집)
+    { id: 'generalist', group: 'role', label: '제너럴리스트·AI 빌더',
+      terms: ['제너럴', 'generalist', '올라운드', 'all\\s?-?round', '풀\\s?스택', 'full\\s?-?stack',
+        '(?<!(레벨|월드|맵)\\s?)빌더', '(?<!(level|world|map)\\s?)builder',
+        NB + 'ai\\s?-?(native|네이티브|활용|기반|first|퍼스트|product|프로덕트)',
+        '(product|프로덕트)\\s?(engineer|엔지니어|builder|빌더|owner|오너)',
+        NB + 'ai\\s?(game|게임)\\s?(director|디렉터|pd|기획|디자이너|designer|개발자|maker|메이커|크리에이터|creator)',
+        '1인\\s?(개발|기획|게임|제작)', '바이브\\s?코딩', 'vibe\\s?-?cod', '프로토타이퍼', 'prototyper'],
+      // 본문 근거는 직무 태그 규칙대로 1점(넓게에서만)
+      bodyTerms: ['ai\\s?(코딩|coding)', '바이브\\s?코딩', 'vibe\\s?-?cod', NB + '(cursor|claude\\s?code|codex|copilot|windsurf)' + NA,
+        '기획(부터|에서)\\s?.{0,12}(개발|구현|제작|출시)까지', '(직접|스스로)\\s?(구현|프로토타이핑|코딩)', '1인\\s?(개발|제작)',
+        '제너럴리스트', 'generalist', NB + 'ai\\s?-?(native|네이티브)',
+        '(ai|llm|생성형\\s?ai)\\s?(를\\s?|을\\s?)?(기반|활용)(으로|한|하여|해)?\\s?(게임\\s?)?(개발|제작|프로토타입|프로토타이핑|구현)',
+        '프로토타입(을)?\\s?(직접\\s?)?(제작|구현|개발)'] },
     { id: 'system', group: 'role', label: '시스템 기획',
       terms: ['시스템\\s?(기획|디자인|디자이너|설계)', 'system\\s?design', '^시스템$'] },
     { id: 'content', group: 'role', label: '콘텐츠 기획',
@@ -177,7 +192,7 @@
     // ───────────── 기타
     { id: 'nonplan', group: 'etc', label: '기획 외 직무 (QA·사운드·아트·마케팅·강사 등)', only: ['title'],
       terms: [NB + 'qa' + NA, '테스터', 'tester', '사운드', NB + 'sound', '마케터', '마케팅', 'marketing', '강사', '교육생', '부트캠프',
-        '교육\\s?과정', '프로그래머', 'programmer', '원화', '모델러', '애니메이터', '번역', '로컬라이[제징]', 'locali[sz]', NB + 'cs' + NA,
+        '교육\\s?과정', '국비', '연수생', '프로그래머', 'programmer', '원화', '모델러', '애니메이터', '번역', '로컬라이[제징]', 'locali[sz]', NB + 'cs' + NA,
         '보이스', '성우', '영상', '아티스트', NB + 'artist', 'ui\\s?/?\\s?ux\\s?디자이너', 'ui\\s?디자이너', NB + 'gm' + NA,
         '운영\\s?(담당|매니저)', '클라이언트', '서버\\s?(개발|프로그래머)', NB + 'vfx' + NA, '이펙[트터]', NB + 'ta' + NA,
         '테크니컬\\s?아티스트', '스토리\\s?보더', '일러스트'] },

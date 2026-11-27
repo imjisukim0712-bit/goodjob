@@ -29,8 +29,30 @@ BASE = "https://www.gamejob.co.kr"
 KST = timezone(timedelta(hours=9))
 UA = "Mozilla/5.0 (compatible; goodjob-bot/1.0; personal job-search helper)"
 
-# 게임잡 직종 코드 (게임제작 > 게임기획 = 9). 여러 직종을 받으려면 코드를 추가한다.
+# 게임잡 직종 코드 (게임제작 > 게임기획 = 9). 이 직종은 공고 전체를 받는다.
 DUTIES = {"9": "게임기획"}
+
+# 다른 직종에서는 '제너럴리스트·AI 빌더' 성격의 공고만 제목으로 골라 받는다.
+# (AI Product Builder, AI 프로덕트 엔지니어처럼 기획·개발을 함께 요구하는 포지션이 사업기획·게임AI 개발 등에 올라오기 때문)
+# site/taxonomy.js의 'generalist' 태그와 맞춰 둘 것.
+EXTRA_DUTIES = {
+    "1": "게임개발(클라이언트)", "2": "게임개발(모바일)", "3": "게임AI 개발", "12": "플랫폼 개발",
+    "15": "플랫폼 기획", "25": "사업기획(국내)", "26": "사업기획(해외)", "27": "전략기획",
+}
+EXTRA_TITLE_RE = re.compile(
+    r"제너럴|generalist|올라운드|all-?round|빌더|builder"
+    r"|(?<![a-z0-9])ai\s?-?(native|네이티브|활용|기반|first|퍼스트|product|프로덕트)"
+    r"|(product|프로덕트)\s?(engineer|엔지니어|builder|빌더|owner|오너)"
+    r"|(?<![a-z0-9])ai\s?(game|게임)\s?(director|디렉터|pd|기획|디자이너|designer|개발자|maker|메이커|크리에이터|creator)"
+    r"|1인\s?(개발|기획|게임|제작)|바이브\s?코딩|vibe\s?-?cod|프로토타이퍼|prototyper",
+    re.I,
+)
+# 연구직, 아트·QA·운영 직무는 'AI 활용'이 붙어 있어도 제외
+EXTRA_EXCLUDE_RE = re.compile(
+    r"research|연구|scientist|postdoc|박사후|(레벨|월드|맵)\s?빌더"
+    r"|원화|일러스트|애니메이터|모델러|아티스트|artist|품질|(?<![a-z])qa(?![a-z])|운영",
+    re.I,
+)
 
 REFRESH_DAYS = 7      # 이미 받은 공고의 상세를 다시 받는 주기
 WORKERS = 4           # 동시 요청 수 (사이트 부담을 줄이려고 작게 둔다)
@@ -238,6 +260,23 @@ def main() -> int:
     if not listed:
         print("[오류] 목록이 비어 있습니다. 사이트 구조가 바뀌었을 수 있습니다.", file=sys.stderr)
         return 1
+    extra = 0
+    for code, name in EXTRA_DUTIES.items():
+        try:
+            items = fetch_list(code)
+        except RuntimeError as e:
+            print(f"[경고] {name} 목록 실패: {e}", file=sys.stderr)
+            continue
+        for it in items:
+            if not EXTRA_TITLE_RE.search(it["title"]) or EXTRA_EXCLUDE_RE.search(it["title"]):
+                continue
+            it.setdefault("duties", [])
+            prev = listed.setdefault(it["id"], it)
+            if prev is it:
+                extra += 1
+            if name not in prev["duties"]:
+                prev["duties"].append(name)
+    print(f"[목록] 다른 직종에서 제너럴·AI 빌더 공고 {extra}건 추가", file=sys.stderr)
 
     refresh_before = (now - timedelta(days=REFRESH_DAYS)).strftime("%Y-%m-%d")
     need = [i for i in listed if i not in old or old[i].get("detailFetched", "") < refresh_before]
@@ -292,6 +331,7 @@ def main() -> int:
     meta = {
         "source": "게임잡",
         "duties": list(DUTIES.values()),
+        "extraDuties": list(EXTRA_DUTIES.values()),
         "updatedAt": now.isoformat(timespec="seconds"),
         "trigger": args.trigger,
         "count": len(jobs),
