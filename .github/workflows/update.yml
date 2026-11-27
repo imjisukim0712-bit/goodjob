@@ -1,0 +1,68 @@
+name: 공고 수집 및 사이트 배포
+
+on:
+  schedule:
+    # 매일 오전 10시(KST) 무렵에 수집. cron은 UTC 기준이라 00:50 UTC = 09:50 KST.
+    # GitHub 예약 실행은 보통 몇 분~수십 분 늦게 시작해서 10분 일찍 잡아 두었다.
+    - cron: "50 0 * * *"
+  # 사이트의 '지금 업데이트' 버튼 또는 Actions 탭의 'Run workflow' 버튼
+  workflow_dispatch:
+  # 사이트 코드를 고치면 수집 없이 다시 배포만 한다
+  push:
+    branches: [main]
+    paths:
+      - "site/**"
+      - "!site/data/**"
+      - "scraper/**"
+      - ".github/workflows/update.yml"
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: goodjob-update
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 게임잡 공고 수집
+        if: github.event_name != 'push'
+        env:
+          TRIGGER: ${{ github.event_name == 'schedule' && 'schedule' || 'manual' }}
+        run: python3 scraper/gamejob.py --out site/data/jobs.json --trigger "$TRIGGER"
+
+      - name: 수집 결과 저장
+        if: github.event_name != 'push'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add site/data/jobs.json
+          if git diff --cached --quiet; then
+            echo "변경 없음"
+            exit 0
+          fi
+          git commit -m "data: 게임잡 공고 업데이트 ($(TZ=Asia/Seoul date '+%Y-%m-%d %H:%M') KST)"
+          git pull --rebase origin "$GITHUB_REF_NAME"
+          git push origin "HEAD:$GITHUB_REF_NAME"
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

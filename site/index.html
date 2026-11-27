@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>GoodJob · 게임기획 공고 자동 분류</title>
+  <meta name="description" content="게임잡 게임기획 공고를 매일 모아 장르·직무별로 분류하고, 원하는 조건의 공고를 한 번에 열거나 엑셀로 받는 도구">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%234c6ef5'/%3E%3Cpath d='M18 33l9 9 19-20' stroke='white' stroke-width='7' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo" aria-hidden="true">✓</span>
+      <div>
+        <h1>GoodJob</h1>
+        <p class="sub">게임잡 게임기획 공고 자동 분류</p>
+      </div>
+    </div>
+    <div class="status" id="status" aria-live="polite">불러오는 중…</div>
+    <div class="top-actions">
+      <button class="btn primary" id="btnUpdate" type="button">↻ 지금 업데이트</button>
+      <button class="btn icon" id="btnSettings" type="button" title="설정" aria-label="설정">⚙</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <button class="btn ghost sidebar-toggle" id="btnSidebar" type="button" aria-expanded="false">필터 열기</button>
+      <div class="sidebar-inner">
+        <section class="panel">
+          <div class="panel-head">
+            <h2>프리셋</h2>
+            <button class="link" id="btnCopyLink" type="button" title="지금 조건이 담긴 주소를 복사">링크 복사</button>
+          </div>
+          <div class="row">
+            <select id="presetSelect" aria-label="프리셋 선택"></select>
+          </div>
+          <div class="row gap">
+            <button class="btn small" id="btnPresetSave" type="button">현재 조건 저장</button>
+            <button class="btn small ghost" id="btnPresetDelete" type="button">삭제</button>
+            <button class="btn small ghost" id="btnReset" type="button">초기화</button>
+          </div>
+        </section>
+
+        <section class="panel">
+          <input type="search" id="q" placeholder="제목·회사·키워드 검색" aria-label="검색">
+        </section>
+
+        <section class="panel">
+          <div class="panel-head">
+            <h2>분류</h2>
+            <button class="link" id="btnCustomTags" type="button">+ 내 태그</button>
+          </div>
+          <p class="hint">이름을 누르면 <b class="inc-text">포함</b>, <b class="exc-text">−</b>를 누르면 <b class="exc-text">제외</b>. 상위 분류를 포함하면 하위 분류가 전부 들어갑니다. 같은 묶음끼리는 ‘또는’, 다른 묶음끼리는 ‘그리고’로 걸러요.</p>
+          <div class="seg" role="radiogroup" aria-label="매칭 범위">
+            <button type="button" data-lvl="3" role="radio">엄격</button>
+            <button type="button" data-lvl="2" role="radio">보통</button>
+            <button type="button" data-lvl="1" role="radio">넓게</button>
+          </div>
+          <p class="hint" id="lvlHint"></p>
+          <div id="tagTree" class="tag-tree"></div>
+        </section>
+
+        <section class="panel">
+          <h2>지원 조건</h2>
+          <label class="field">내 경력
+            <select id="career">
+              <option value="">전체</option>
+              <option value="0">신입 (0년)</option>
+              <option value="1">1년</option>
+              <option value="2">2년</option>
+              <option value="3">3년</option>
+              <option value="4">4년</option>
+              <option value="5">5년</option>
+              <option value="7">7년</option>
+              <option value="10">10년 이상</option>
+            </select>
+          </label>
+          <label class="field">내 학력
+            <select id="edu">
+              <option value="">전체</option>
+              <option value="1">고졸</option>
+              <option value="2">초대졸</option>
+              <option value="3">대졸</option>
+              <option value="4">석사</option>
+              <option value="5">박사</option>
+            </select>
+          </label>
+          <label class="field">등록일
+            <select id="reg">
+              <option value="">전체</option>
+              <option value="0">오늘</option>
+              <option value="3">3일 이내</option>
+              <option value="7">7일 이내</option>
+              <option value="14">14일 이내</option>
+              <option value="30">30일 이내</option>
+            </select>
+          </label>
+          <div class="field-label">지역</div>
+          <div class="chips" id="regionChips"></div>
+          <div class="field-label">고용형태</div>
+          <div class="chips" id="employChips"></div>
+          <label class="check"><input type="checkbox" id="hideExpired"> 마감 지난 공고 숨기기</label>
+          <label class="check"><input type="checkbox" id="hideApplied"> 지원한 공고 숨기기</label>
+          <label class="check"><input type="checkbox" id="showHidden"> 숨긴 공고 보기</label>
+        </section>
+      </div>
+    </aside>
+
+    <main class="main">
+      <div class="summary" id="summary"></div>
+
+      <div class="toolbar">
+        <div class="count" id="count"></div>
+        <div class="tools">
+          <select id="sort" aria-label="정렬">
+            <option value="reg">최신 등록순</option>
+            <option value="deadline">마감 임박순</option>
+            <option value="match">매칭 높은순</option>
+            <option value="company">회사명순</option>
+          </select>
+          <select id="batch" aria-label="한 번에 열 개수" title="한 번에 열 탭 개수">
+            <option value="0">전부</option>
+            <option value="5">5개씩</option>
+            <option value="10">10개씩</option>
+            <option value="20">20개씩</option>
+          </select>
+          <button class="btn" id="btnOpen" type="button">새 탭으로 열기</button>
+          <button class="btn primary" id="btnExcel" type="button">엑셀 다운로드</button>
+          <button class="btn ghost" id="btnMarkApplied" type="button" title="선택한 공고를 지원함으로 표시">✓ 지원함 표시</button>
+        </div>
+      </div>
+      <div class="popup-help hidden" id="popupHelp">
+        브라우저가 일부 탭을 막았어요. 주소창 오른쪽의 <b>팝업 차단 아이콘</b>을 눌러 이 사이트의 팝업을 <b>항상 허용</b>한 뒤 다시 눌러 주세요.
+        <button class="link" id="btnPopupHelpClose" type="button">닫기</button>
+      </div>
+
+      <div class="list" id="list" aria-live="polite"></div>
+    </main>
+  </div>
+
+  <dialog id="dlgSettings">
+    <form method="dialog" class="dlg">
+      <h2>설정</h2>
+      <h3>‘지금 업데이트’ 버튼 연결</h3>
+      <p>이 버튼은 GitHub에서 수집 작업(Actions)을 바로 실행합니다. 처음 한 번만 GitHub 토큰을 넣어 주세요. 토큰은 <b>이 브라우저에만</b> 저장되고 GitHub 외 다른 곳으로 보내지 않습니다.</p>
+      <ol class="steps">
+        <li><a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">토큰 만들기 페이지</a>를 엽니다 (Fine-grained token).</li>
+        <li><b>Repository access</b> → Only select repositories → <code id="repoName1"></code></li>
+        <li><b>Permissions</b> → Repository permissions → <b>Actions: Read and write</b></li>
+        <li>Generate token → 만든 토큰을 아래에 붙여 넣기</li>
+      </ol>
+      <label class="field">GitHub 토큰
+        <input type="password" id="token" placeholder="github_pat_…" autocomplete="off">
+      </label>
+      <p class="hint">토큰 없이도 <a id="actionsLink" target="_blank" rel="noopener">GitHub Actions 페이지</a>에서 <b>Run workflow</b>를 눌러 업데이트할 수 있어요.</p>
+      <h3>기록 초기화</h3>
+      <div class="row gap">
+        <button class="btn small ghost" type="button" id="btnClearOpened">‘열어봄’ 표시 지우기</button>
+        <button class="btn small ghost" type="button" id="btnClearApplied">‘지원함’ 표시 지우기</button>
+        <button class="btn small ghost" type="button" id="btnClearHidden">숨긴 공고 되돌리기</button>
+      </div>
+      <div class="dlg-actions">
+        <button class="btn ghost" value="cancel">닫기</button>
+        <button class="btn primary" id="btnTokenSave" value="save">저장</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlgCustom">
+    <form method="dialog" class="dlg">
+      <h2>내 태그</h2>
+      <p>포트폴리오에 맞는 단어로 나만의 분류를 만들 수 있어요. 공고 제목·키워드·본문·대표게임에서 찾습니다.<br>
+        예) 이름 <code>운빨존많겜 계열</code> · 단어 <code>운빨, 랜덤 디펜스, 협동 디펜스, 111퍼센트</code></p>
+      <label class="field">태그 이름 <input type="text" id="customLabel" maxlength="30"></label>
+      <label class="field">찾을 단어 (쉼표로 구분) <input type="text" id="customWords"></label>
+      <div class="row"><button class="btn small" type="button" id="btnCustomAdd">추가</button></div>
+      <ul class="custom-list" id="customList"></ul>
+      <div class="dlg-actions"><button class="btn primary" value="close">닫기</button></div>
+    </form>
+  </dialog>
+
+  <div class="toast" id="toast" role="status"></div>
+
+  <script src="config.js"></script>
+  <script src="taxonomy.js"></script>
+  <script src="xlsx.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
