@@ -185,6 +185,12 @@ select { width: auto; }
 .tchip.etc { background: #fdecec; color: #c92a2a; }
 .tchip.custom { background: #f3f0ff; color: #6741d9; }
 .tchip.weak { opacity: .7; border: 1px dashed currentColor; }
+.star { border: 0; background: none; cursor: pointer; font-size: 17px; line-height: 1; padding: 0 4px 0 0; color: #ced4da; vertical-align: -1px; font-family: inherit; }
+.star:hover { color: #fab005; }
+.star.on { color: #f59f00; }
+.btn.fav-view .n { font-weight: 700; margin-left: 2px; }
+.btn.fav-view.on { background: #fff9db; border-color: #fcc419; color: #8f5b00; }
+.summary .pill.fav { background: #fff3bf; color: #8f5b00; }
 .badge { display: inline-block; font-size: 11px; font-weight: 700; border-radius: 4px; padding: 0 5px; margin-left: 5px; vertical-align: 2px; }
 .badge.new { background: #fa5252; color: #fff; }
 .badge.applied { background: var(--inc); color: #fff; }

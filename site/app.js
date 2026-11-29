@@ -21,7 +21,7 @@
   ];
   var DEFAULT_STATE = {
     inc: [], exc: [], lvl: 2, q: '', career: '', edu: '', reg: '', regions: [], employs: [],
-    hideExpired: true, hideApplied: false, showHidden: false, sort: 'reg', preset: '',
+    hideExpired: true, hideApplied: false, showHidden: false, onlyFav: false, sort: 'reg', preset: '',
   };
 
   // ───────────────────────────────── 유틸
@@ -112,6 +112,8 @@
   var presetsList = LS.get('presets', []);
   var expanded = new Set(LS.get('expanded', ['casual']));
   var batchSize = LS.get('batch', '0');
+  // 즐겨찾기 {공고 id: 추가한 날}. 동기화 서버를 다시 배포하지 않아도 되도록 서버가 이미 받는 'prefs'에 함께 저장한다
+  var favs = LS.get('fav', {});
   var keepLinkView = !!location.hash; // 링크(#…)로 열었으면 첫 동기화 때 서버의 필터 대신 링크의 필터를 쓴다
   var since = '';
   var updating = false;
@@ -136,6 +138,7 @@
     if (p.has('hx')) s.hideExpired = p.get('hx') === '1';
     if (p.has('ha')) s.hideApplied = p.get('ha') === '1';
     if (p.has('sh')) s.showHidden = p.get('sh') === '1';
+    if (p.has('fv')) s.onlyFav = p.get('fv') === '1';
     return s;
   }
   function stateToHash(s) {
@@ -152,6 +155,7 @@
     if (!s.hideExpired) p.set('hx', '0');
     if (s.hideApplied) p.set('ha', '1');
     if (s.showHidden) p.set('sh', '1');
+    if (s.onlyFav) p.set('fv', '1');
     if (s.sort !== 'reg') p.set('sort', s.sort);
     return p.toString();
   }
@@ -201,6 +205,7 @@
     LS.set('state', state);
     LS.set('expanded', Array.from(expanded));
     LS.set('batch', batchSize);
+    LS.set('fav', favs);
   }
   function applyOpLocal(o) {
     if (marks[o.key]) {
@@ -213,6 +218,7 @@
     else if (o.op === 'replace' && o.key === 'prefs') {
       expanded = new Set(o.value.expanded || []);
       batchSize = String(o.value.batch || '0');
+      favs = Object.assign({}, o.value.fav || {});
     }
   }
   /** 기록을 바꾸는 유일한 통로: 화면에 바로 반영하고 서버에 보낼 작업으로 쌓는다 */
@@ -231,7 +237,12 @@
     syncTimer = setTimeout(flushSync, 600);
   }
   function viewSnapshot() { return JSON.parse(JSON.stringify(state)); }
-  function savePrefs() { change({ op: 'replace', key: 'prefs', value: { expanded: Array.from(expanded), batch: batchSize } }); }
+  function savePrefs() { change({ op: 'replace', key: 'prefs', value: { expanded: Array.from(expanded), batch: batchSize, fav: favs } }); }
+  function setFav(id, on) {
+    favs = Object.assign({}, favs);
+    if (on) favs[id] = todayStr(); else delete favs[id];
+    savePrefs();
+  }
   function setMark(kind, id, on) { change(on ? { op: 'set', key: kind, id: id, value: todayStr() } : { op: 'del', key: kind, id: id }); }
   function savePresetsList(list) { change({ op: 'replace', key: 'presets', value: list }); }
   function saveCustomTags(list) { change({ op: 'replace', key: 'custom', value: list }); }
@@ -247,6 +258,7 @@
     if (d.view && !keepLinkView) state = normState(d.view);
     if (d.prefs && d.prefs.expanded) expanded = new Set(d.prefs.expanded);
     if (d.prefs && d.prefs.batch != null) batchSize = String(d.prefs.batch);
+    if (d.prefs) favs = Object.assign({}, d.prefs.fav || {});
     syncQueue.forEach(applyOpLocal); // 아직 못 보낸 변경은 다시 얹는다
     if (keepLinkView) {
       keepLinkView = false;
@@ -365,6 +377,13 @@
   }
 
   // ───────────────────────────────── 필터
+  function textMatch(job) {
+    if (!state.q) return true;
+    var hay = (job.title + ' ' + job.company + ' ' + (job.keywords || []).join(' ') + ' ' + (job.games || []).join(' ')).toLowerCase();
+    return state.q.toLowerCase().split(/\s+/).filter(Boolean).every(function (w) { return hay.indexOf(w) >= 0; });
+  }
+  // 즐겨찾기만 볼 때는 분류·조건 필터를 건너뛰고 별표한 공고를 전부 보여준다 (검색어만 적용)
+  function favFilter(job) { return !!favs[job.id] && textMatch(job); }
   function baseFilter(job) {
     if (!state.showHidden && marks.hidden[job.id]) return false;
     if (state.showHidden && !marks.hidden[job.id]) return false;
@@ -375,12 +394,7 @@
     if (state.reg !== '' && (!job.regDate || daysBetween(job.regDate, todayStr()) > Number(state.reg))) return false;
     if (state.regions.length && !regionsOf(job).some(function (r) { return state.regions.indexOf(r) >= 0; })) return false;
     if (state.employs.length && !employsOf(job).some(function (r) { return state.employs.indexOf(r) >= 0; })) return false;
-    if (state.q) {
-      var hay = (job.title + ' ' + job.company + ' ' + (job.keywords || []).join(' ') + ' ' + (job.games || []).join(' ')).toLowerCase();
-      var ok = state.q.toLowerCase().split(/\s+/).filter(Boolean).every(function (w) { return hay.indexOf(w) >= 0; });
-      if (!ok) return false;
-    }
-    return true;
+    return textMatch(job);
   }
   function tagFilter(job) {
     for (var i = 0; i < state.exc.length; i++) if (hit(job, state.exc[i])) return false;
@@ -406,6 +420,10 @@
     return list.sort(cmp[key] || cmp.reg);
   }
   function compute() {
+    if (state.onlyFav) {
+      var favList = data.jobs.filter(favFilter);
+      return { base: favList, res: sortJobs(favList.slice()) };
+    }
     var base = data.jobs.filter(baseFilter);
     var res = sortJobs(base.filter(tagFilter));
     return { base: base, res: res };
@@ -461,6 +479,11 @@
   // ───────────────────────────────── 렌더링: 요약
   function renderSummary() {
     var parts = [];
+    if (state.onlyFav) {
+      $('#summary').innerHTML = '<span class="pill fav">★ 즐겨찾기만 보는 중<button type="button" data-unfav-view aria-label="해제">×</button></span> ' +
+        '<span class="op">분류·지원 조건은 잠시 꺼져요 (검색어만 적용). 마감·숨긴 공고도 함께 보여요.</span>';
+      return;
+    }
     if (state.inc.length) {
       parts.push('<span class="op">포함</span>');
       state.inc.forEach(function (id) {
@@ -515,6 +538,11 @@
       $('#list').innerHTML = '<div class="empty">아직 수집된 공고가 없어요. 오른쪽 위 <b>지금 업데이트</b>를 눌러 주세요.</div>';
       return;
     }
+    if (!res.length && state.onlyFav) {
+      $('#list').innerHTML = '<div class="empty">' + (state.q ? '검색어에 맞는 즐겨찾기 공고가 없어요.' :
+        '아직 즐겨찾기한 공고가 없어요. 공고 제목 왼쪽의 <b>☆</b>를 누르면 여기에 모여요.') + '</div>';
+      return;
+    }
     if (!res.length) {
       $('#list').innerHTML = '<div class="empty">조건에 맞는 공고가 없어요. 매칭 범위를 <b>넓게</b>로 바꾸거나 조건을 줄여 보세요.</div>';
       return;
@@ -534,7 +562,9 @@
       if (marks.opened[j.id]) cls.push('opened');
       html += '<div class="' + cls.join(' ') + '" data-id="' + j.id + '">' +
         '<input type="checkbox" data-sel="' + j.id + '" aria-label="선택"' + (selected.has(j.id) ? ' checked' : '') + '>' +
-        '<div><a class="title" href="' + esc(j.url) + '" target="_blank" rel="noopener" data-open="' + j.id + '">' + esc(j.title) + '</a>' +
+        '<div><button type="button" class="star' + (favs[j.id] ? ' on' : '') + '" data-fav="' + j.id + '" aria-pressed="' + !!favs[j.id] + '" title="' +
+        (favs[j.id] ? '즐겨찾기 해제 (' + esc(favs[j.id]) + ' 추가)' : '즐겨찾기') + '">' + (favs[j.id] ? '★' : '☆') + '</button>' +
+        '<a class="title" href="' + esc(j.url) + '" target="_blank" rel="noopener" data-open="' + j.id + '">' + esc(j.title) + '</a>' +
         (isNew(j) ? '<span class="badge new">NEW</span>' : '') +
         (marks.applied[j.id] ? '<span class="badge applied">지원함</span>' : '') +
         (marks.opened[j.id] && !marks.applied[j.id] ? '<span class="badge opened">열어봄</span>' : '') +
@@ -602,6 +632,11 @@
     $('#btnOpen').textContent = '새 탭으로 열기 (' + target + ')';
     $('#btnExcel').textContent = '엑셀 다운로드 (' + target + ')';
     $('#btnMarkApplied').disabled = !s;
+    var favN = data.jobs.filter(function (j) { return favs[j.id]; }).length;
+    var fb = $('#btnFavView');
+    fb.innerHTML = (state.onlyFav ? '★' : '☆') + ' 즐겨찾기 <span class="n">' + favN + '</span>';
+    fb.classList.toggle('on', !!state.onlyFav);
+    fb.setAttribute('aria-pressed', !!state.onlyFav);
     renderPresets();
   }
 
@@ -869,6 +904,7 @@
       commit();
     });
     $('#summary').addEventListener('click', function (e) {
+      if (e.target.closest('[data-unfav-view]')) { state.onlyFav = false; commit(); return; }
       var b = e.target.closest('[data-unset]');
       if (!b) return;
       var p = b.dataset.unset.split(':');
@@ -907,6 +943,13 @@
       if (t.dataset.sel) { if (t.checked) selected.add(t.dataset.sel); else selected.delete(t.dataset.sel); render(); return; }
       var b = t.closest('button, a');
       if (!b) return;
+      if (b.dataset.fav) {
+        var f = b.dataset.fav, on = !favs[f];
+        setFav(f, on);
+        render();
+        if (!on && state.onlyFav) toast('즐겨찾기에서 뺐어요');
+        return;
+      }
       if (b.dataset.open) { markOpened([b.dataset.open]); setTimeout(render, 50); return; }
       if (b.dataset.ev) { var id = b.dataset.ev; if (openedEvidence.has(id)) openedEvidence.delete(id); else openedEvidence.add(id); render(); return; }
       if (b.dataset.applied) {
@@ -923,6 +966,12 @@
     });
 
     $('#batch').addEventListener('change', function (e) { batchSize = e.target.value; savePrefs(); });
+    $('#btnFavView').addEventListener('click', function () {
+      state.onlyFav = !state.onlyFav;
+      selected.clear();
+      commit();
+      window.scrollTo(0, 0);
+    });
     $('#btnOpen').addEventListener('click', openTabs);
     $('#btnExcel').addEventListener('click', exportExcel);
     $('#btnMarkApplied').addEventListener('click', function () {
