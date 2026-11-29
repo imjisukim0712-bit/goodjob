@@ -21,7 +21,14 @@
   ];
   var DEFAULT_STATE = {
     inc: [], exc: [], lvl: 2, q: '', career: '', edu: '', reg: '', regions: [], employs: [],
-    hideExpired: true, hideApplied: false, showHidden: false, onlyFav: false, sort: 'reg', preset: '',
+    hideExpired: true, hideApplied: false, showHidden: false, only: '', sort: 'reg', preset: '',
+  };
+  // 모아보기: 목록 위 버튼으로 켜고, 한 번에 하나만 켜진다
+  var ONLY_VIEWS = {
+    fav: { label: '즐겨찾기', on: '★', off: '☆', mark: function (id) { return favs[id]; },
+      empty: '아직 즐겨찾기한 공고가 없어요. 공고 제목 왼쪽의 <b>☆</b>를 누르면 여기에 모여요.' },
+    applied: { label: '지원한 공고', on: '✓', off: '✓', mark: function (id) { return marks.applied[id]; },
+      empty: '아직 지원함으로 표시한 공고가 없어요. 공고 오른쪽 <b>✓ 지원</b>을 누르면 여기에 모여요.' },
   };
 
   // ───────────────────────────────── 유틸
@@ -125,6 +132,8 @@
       o[k] = Array.isArray(DEFAULT_STATE[k]) ? (Array.isArray(v) ? v.slice() : []) : v;
     });
     o.lvl = [1, 2, 3].indexOf(Number(o.lvl)) >= 0 ? Number(o.lvl) : 2;
+    if (s && s.onlyFav && !s.only) o.only = 'fav'; // 예전에 저장된 보기
+    if (!ONLY_VIEWS[o.only]) o.only = '';
     return o;
   }
   function stateFromHash() {
@@ -138,7 +147,8 @@
     if (p.has('hx')) s.hideExpired = p.get('hx') === '1';
     if (p.has('ha')) s.hideApplied = p.get('ha') === '1';
     if (p.has('sh')) s.showHidden = p.get('sh') === '1';
-    if (p.has('fv')) s.onlyFav = p.get('fv') === '1';
+    if (p.has('only')) s.only = p.get('only');
+    else if (p.get('fv') === '1') s.only = 'fav'; // 예전 링크
     return s;
   }
   function stateToHash(s) {
@@ -155,7 +165,7 @@
     if (!s.hideExpired) p.set('hx', '0');
     if (s.hideApplied) p.set('ha', '1');
     if (s.showHidden) p.set('sh', '1');
-    if (s.onlyFav) p.set('fv', '1');
+    if (s.only) p.set('only', s.only);
     if (s.sort !== 'reg') p.set('sort', s.sort);
     return p.toString();
   }
@@ -382,8 +392,8 @@
     var hay = (job.title + ' ' + job.company + ' ' + (job.keywords || []).join(' ') + ' ' + (job.games || []).join(' ')).toLowerCase();
     return state.q.toLowerCase().split(/\s+/).filter(Boolean).every(function (w) { return hay.indexOf(w) >= 0; });
   }
-  // 즐겨찾기만 볼 때는 분류·조건 필터를 건너뛰고 별표한 공고를 전부 보여준다 (검색어만 적용)
-  function favFilter(job) { return !!favs[job.id] && textMatch(job); }
+  // 모아보기(즐겨찾기·지원함)에서는 분류·조건 필터를 건너뛰고 해당 공고를 전부 보여준다 (검색어만 적용)
+  function onlyFilter(job) { return !!ONLY_VIEWS[state.only].mark(job.id) && textMatch(job); }
   function baseFilter(job) {
     if (!state.showHidden && marks.hidden[job.id]) return false;
     if (state.showHidden && !marks.hidden[job.id]) return false;
@@ -420,9 +430,9 @@
     return list.sort(cmp[key] || cmp.reg);
   }
   function compute() {
-    if (state.onlyFav) {
-      var favList = data.jobs.filter(favFilter);
-      return { base: favList, res: sortJobs(favList.slice()) };
+    if (state.only) {
+      var picked = data.jobs.filter(onlyFilter);
+      return { base: picked, res: sortJobs(picked.slice()) };
     }
     var base = data.jobs.filter(baseFilter);
     var res = sortJobs(base.filter(tagFilter));
@@ -479,9 +489,14 @@
   // ───────────────────────────────── 렌더링: 요약
   function renderSummary() {
     var parts = [];
-    if (state.onlyFav) {
-      $('#summary').innerHTML = '<span class="pill fav">★ 즐겨찾기만 보는 중<button type="button" data-unfav-view aria-label="해제">×</button></span> ' +
-        '<span class="op">분류·지원 조건은 잠시 꺼져요 (검색어만 적용). 마감·숨긴 공고도 함께 보여요.</span>';
+    if (state.only) {
+      var v = ONLY_VIEWS[state.only];
+      var ids = new Set(data.jobs.map(function (j) { return j.id; }));
+      var gone = Object.keys(state.only === 'fav' ? favs : marks.applied).filter(function (id) { return !ids.has(id); }).length;
+      $('#summary').innerHTML = '<span class="pill only-' + state.only + '">' + v.on + ' ' + v.label + '만 보는 중' +
+        '<button type="button" data-unonly aria-label="해제">×</button></span> ' +
+        '<span class="op">분류·지원 조건은 잠시 꺼져요 (검색어만 적용). 마감·숨긴 공고도 함께 보여요.' +
+        (gone ? ' 게임잡에서 내려가 목록에 없는 공고 ' + gone + '건은 보이지 않아요.' : '') + '</span>';
       return;
     }
     if (state.inc.length) {
@@ -538,9 +553,10 @@
       $('#list').innerHTML = '<div class="empty">아직 수집된 공고가 없어요. 오른쪽 위 <b>지금 업데이트</b>를 눌러 주세요.</div>';
       return;
     }
-    if (!res.length && state.onlyFav) {
-      $('#list').innerHTML = '<div class="empty">' + (state.q ? '검색어에 맞는 즐겨찾기 공고가 없어요.' :
-        '아직 즐겨찾기한 공고가 없어요. 공고 제목 왼쪽의 <b>☆</b>를 누르면 여기에 모여요.') + '</div>';
+    $('#list').classList.toggle('only-view', !!state.only);
+    if (!res.length && state.only) {
+      var v = ONLY_VIEWS[state.only];
+      $('#list').innerHTML = '<div class="empty">' + (state.q ? '검색어에 맞는 ' + v.label + '가 없어요.' : v.empty) + '</div>';
       return;
     }
     if (!res.length) {
@@ -566,7 +582,8 @@
         (favs[j.id] ? '즐겨찾기 해제 (' + esc(favs[j.id]) + ' 추가)' : '즐겨찾기') + '">' + (favs[j.id] ? '★' : '☆') + '</button>' +
         '<a class="title" href="' + esc(j.url) + '" target="_blank" rel="noopener" data-open="' + j.id + '">' + esc(j.title) + '</a>' +
         (isNew(j) ? '<span class="badge new">NEW</span>' : '') +
-        (marks.applied[j.id] ? '<span class="badge applied">지원함</span>' : '') +
+        (marks.applied[j.id] ? '<span class="badge applied" title="' + esc(marks.applied[j.id]) + ' 지원">지원함 ' +
+          esc(String(marks.applied[j.id]).slice(5).replace('-', '/')) + '</span>' : '') +
         (marks.opened[j.id] && !marks.applied[j.id] ? '<span class="badge opened">열어봄</span>' : '') +
         '<div class="meta">' + esc(j.company) + ' · ' + esc((j.devices || []).filter(function (d) { return d !== '관련없음'; }).join(', ') || '-') +
         (isOtherDuty(j) ? ' · <span class="duty">' + esc(j.duties.join(', ')) + '</span>' : '') +
@@ -632,11 +649,13 @@
     $('#btnOpen').textContent = '새 탭으로 열기 (' + target + ')';
     $('#btnExcel').textContent = '엑셀 다운로드 (' + target + ')';
     $('#btnMarkApplied').disabled = !s;
-    var favN = data.jobs.filter(function (j) { return favs[j.id]; }).length;
-    var fb = $('#btnFavView');
-    fb.innerHTML = (state.onlyFav ? '★' : '☆') + ' 즐겨찾기 <span class="n">' + favN + '</span>';
-    fb.classList.toggle('on', !!state.onlyFav);
-    fb.setAttribute('aria-pressed', !!state.onlyFav);
+    document.querySelectorAll('[data-only]').forEach(function (b) {
+      var k = b.dataset.only, v = ONLY_VIEWS[k], on = state.only === k;
+      var cnt = data.jobs.filter(function (j) { return v.mark(j.id); }).length;
+      b.innerHTML = (on ? v.on : v.off) + ' ' + b.dataset.label + ' <span class="n">' + cnt + '</span>';
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-pressed', on);
+    });
     renderPresets();
   }
 
@@ -904,7 +923,7 @@
       commit();
     });
     $('#summary').addEventListener('click', function (e) {
-      if (e.target.closest('[data-unfav-view]')) { state.onlyFav = false; commit(); return; }
+      if (e.target.closest('[data-unonly]')) { state.only = ''; commit(); return; }
       var b = e.target.closest('[data-unset]');
       if (!b) return;
       var p = b.dataset.unset.split(':');
@@ -947,15 +966,17 @@
         var f = b.dataset.fav, on = !favs[f];
         setFav(f, on);
         render();
-        if (!on && state.onlyFav) toast('즐겨찾기에서 뺐어요');
+        if (!on && state.only === 'fav') toast('즐겨찾기에서 뺐어요');
         return;
       }
       if (b.dataset.open) { markOpened([b.dataset.open]); setTimeout(render, 50); return; }
       if (b.dataset.ev) { var id = b.dataset.ev; if (openedEvidence.has(id)) openedEvidence.delete(id); else openedEvidence.add(id); render(); return; }
       if (b.dataset.applied) {
         var a = b.dataset.applied;
-        setMark('applied', a, !marks.applied[a]);
+        var wasApplied = !!marks.applied[a];
+        setMark('applied', a, !wasApplied);
         render();
+        if (wasApplied && state.only === 'applied') toast('지원함 표시를 뺐어요');
         return;
       }
       if (b.dataset.hide) {
@@ -966,11 +987,13 @@
     });
 
     $('#batch').addEventListener('change', function (e) { batchSize = e.target.value; savePrefs(); });
-    $('#btnFavView').addEventListener('click', function () {
-      state.onlyFav = !state.onlyFav;
-      selected.clear();
-      commit();
-      window.scrollTo(0, 0);
+    document.querySelectorAll('[data-only]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        state.only = state.only === b.dataset.only ? '' : b.dataset.only;
+        selected.clear();
+        commit();
+        window.scrollTo(0, 0);
+      });
     });
     $('#btnOpen').addEventListener('click', openTabs);
     $('#btnExcel').addEventListener('click', exportExcel);
