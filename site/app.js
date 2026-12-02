@@ -633,23 +633,26 @@
     return out;
   }
   function gridCols() { return tax.tags.filter(function (t) { return t.group === 'role'; }); }
-  var LV = { d: 2, n: 1 };
-  /** 포트폴리오 하나가 장르(또는 직무) 태그 하나를 얼마나 덮는지: 2 직접, 1 비슷, 0 없음 */
-  function pfLevel(map, t) {
-    map = map || {};
-    var own = LV[map[t.id]] || 0;
-    if (t.parent) own = Math.max(own, LV[map[t.parent]] || 0); // 상위 분류를 고르면 하위 전부
-    if (t.children && t.children.length && !own) {
-      // 상위 행은 하위 중 하나라도 덮이면 '비슷'
-      if (t.children.some(function (c) { return map[c.id]; })) own = 1;
-    }
-    return own;
+  var SIM = window.GJ_SIMILAR;
+  /** 포트폴리오에서 고른 하위 장르, 직무 (예전에 고른 상위 분류와 '비슷' 표시는 쓰지 않는다) */
+  function pfPicked(p) {
+    var g = Object.keys(p.g || {}).filter(function (id) { return p.g[id] === 'd' && tax.byId[id] && tax.byId[id].parent; });
+    var r = Object.keys(p.r || {}).filter(function (id) { return p.r[id] === 'd' && tax.byId[id]; });
+    return { g: g, r: r };
   }
+  /** 칸 하나를 포트폴리오가 얼마나 덮는지: 2 직접(그 장르, 그 직무를 고름),
+   *  1 비슷(그 직무를 골랐고, 고른 장르가 이 직무 기준으로 같은 묶음, site/similarity.js) */
   function cellCover(g, r) {
     var out = [];
+    if (!g.parent) return out; // 상위 분류 행은 합계라 표시하지 않는다
     portfolios.forEach(function (p, i) {
-      var lv = Math.min(pfLevel(p.g, g), pfLevel(p.r, r));
-      if (lv) out.push({ i: i, lv: lv });
+      var k = pfPicked(p);
+      if (k.r.indexOf(r.id) < 0) return;
+      if (k.g.indexOf(g.id) >= 0) { out.push({ i: i, lv: 2, why: '직접' }); return; }
+      for (var j = 0; j < k.g.length; j++) {
+        var name = SIM.group(tax, r.id, k.g[j], g.id);
+        if (name) { out.push({ i: i, lv: 1, why: '비슷, ' + tax.byId[k.g[j]].label + '와 같은 묶음 (' + name + ')' }); return; }
+      }
     });
     return out;
   }
@@ -709,7 +712,8 @@
         var best = cov.reduce(function (m, x) { return Math.max(m, x.lv); }, 0);
         var cls = heatClass(n, max) + (best === 2 ? ' cov-d' : best === 1 ? ' cov-n' : '') + (gapSet.has(g.id + '|' + c.id) ? ' gap' : '');
         var badges = cov.map(function (x) { return '<i class="' + (x.lv === 2 ? 'd' : 'n') + '">' + (x.i + 1) + '</i>'; }).join('');
-        h += '<td class="' + cls + '" data-cell-g="' + g.id + '" data-cell-r="' + c.id + '" title="' + esc(g.label + ' × ' + c.label + ' ' + n + '건') + '">' +
+        var tip = g.label + ' × ' + c.label + ' ' + n + '건' + cov.map(function (x) { return '\n' + (x.i + 1) + ' ' + portfolios[x.i].title + ': ' + x.why; }).join('');
+        h += '<td class="' + cls + '" data-cell-g="' + g.id + '" data-cell-r="' + c.id + '" title="' + esc(tip) + '">' +
           (badges ? '<span class="pfb">' + badges + '</span>' : '') + '<span class="n">' + (n || '') + '</span></td>';
       });
       h += '</tr>';
@@ -718,11 +722,25 @@
     cols.forEach(function (c) { h += '<td class="tot">' + (colTot[c.id] || '') + '</td>'; });
     h += '</tr></tbody></table></div>';
     h += '<div class="grid-legend"><span><i class="lg h2"></i><i class="lg h4"></i> 공고 수 (진할수록 많음)</span>' +
-      '<span><i class="pfb-lg d">1</i> 포트폴리오가 직접 다룸</span><span><i class="pfb-lg n">1</i> 비슷해서 지원 가능</span>' +
+      '<span><i class="pfb-lg d">1</i> 포트폴리오가 직접 다룸</span><span><i class="pfb-lg n">1</i> 같은 직무에서 메카닉이 비슷한 장르</span>' +
       '<span><i class="lg gap"></i> 포트폴리오 없음, 공고 많은 순 10칸</span>' +
-      '<span class="muted">지원 조건(경력, 지역 등), 제외한 분류, 매칭 범위가 그대로 적용돼요. 한 공고가 여러 장르, 직무에 걸리면 칸마다 셉니다.</span></div>';
+      '<span class="muted">지원 조건(경력, 지역 등), 제외한 분류, 매칭 범위가 그대로 적용돼요. 한 공고가 여러 장르, 직무에 걸리면 칸마다 셉니다. 칸에 마우스를 올리면 어느 포트폴리오가 왜 걸렸는지 나와요.</span></div>';
+    h += simGuideHtml(cols);
     $('#list').classList.remove('only-view');
     $('#list').innerHTML = '<div class="grid-view">' + h + '</div>';
+  }
+  /** '비슷' 판단 기준표: 직무마다 장르 묶음 */
+  function simGuideHtml(cols) {
+    var h = '<details class="sim-guide"><summary>비슷 판단 기준 (직무마다 메카닉이 비슷한 장르 묶음)</summary><div class="sim-rows">';
+    cols.forEach(function (c) {
+      h += '<div class="sim-row"><div class="sim-role">' + esc(c.label) + '</div><div class="sim-groups">';
+      if (SIM.FAMILY.indexOf(c.id) >= 0) h += '<span class="sim-g">같은 상위 분류(캐주얼, RPG, 전략·시뮬레이션 …) 안의 장르끼리</span>';
+      else (SIM.GROUPS[c.id] || []).forEach(function (gr) {
+        h += '<span class="sim-g"><b>' + esc(gr[0]) + '</b> ' + gr[1].map(function (id) { return tax.byId[id] ? esc(tax.byId[id].label) : ''; }).filter(Boolean).join(', ') + '</span>';
+      });
+      h += '</div></div>';
+    });
+    return h + '</div></details>';
   }
   /** 목록, 격자 어디서든 맨 위에 보이는 내 포트폴리오 줄 */
   function renderPfBar() {
@@ -753,13 +771,15 @@
     var h = '';
     var roots = tax.tags.filter(function (t) { return t.group === group && !t.parent; });
     roots.forEach(function (root) {
-      var list = group === 'genre' ? [root].concat(root.children) : [root];
-      if (group === 'genre') h += '<div class="pf-group">';
+      var list = group === 'genre' ? root.children : [root];
+      if (group === 'genre') {
+        if (!list.length) return;
+        h += '<div class="pf-group"><span class="pf-root">' + esc(root.label) + '</span>';
+      }
       list.forEach(function (t) {
-        var v = map[t.id] || '';
-        h += '<button type="button" class="pf-tag ' + (v === 'd' ? 'd' : v === 'n' ? 'n' : '') + (t.parent ? '' : ' rootish') +
-          '" data-pf-tag="' + t.id + '" data-pf-kind="' + (group === 'genre' ? 'g' : 'r') + '">' + esc(t.label) +
-          (v === 'd' ? ' · 직접' : v === 'n' ? ' · 비슷' : '') + '</button>';
+        var on = map[t.id] === 'd';
+        h += '<button type="button" class="pf-tag' + (on ? ' d' : '') + '" aria-pressed="' + on + '" data-pf-tag="' + t.id +
+          '" data-pf-kind="' + (group === 'genre' ? 'g' : 'r') + '">' + (on ? '✓ ' : '') + esc(t.label) + '</button>';
       });
       if (group === 'genre') h += '</div>';
     });
@@ -768,6 +788,12 @@
   function renderPfDialog() {
     $('#pfGenres').innerHTML = pfChipsHtml('genre', pfEditing.g);
     $('#pfRoles').innerHTML = pfChipsHtml('role', pfEditing.r);
+    // 예전 방식(상위 분류 선택, '비슷' 표시)으로 고른 태그는 더 쓰지 않는다고 알려 주고, 저장하면 지운다
+    var old = Object.keys(pfEditing.g).filter(function (id) { return pfEditing.g[id] !== 'd' || !tax.byId[id] || !tax.byId[id].parent; })
+      .concat(Object.keys(pfEditing.r).filter(function (id) { return pfEditing.r[id] !== 'd'; }));
+    $('#pfLegacy').innerHTML = old.length ? '예전에 고른 <b>' + old.map(function (id) { return esc(tax.byId[id] ? tax.byId[id].label : id); }).join(', ') +
+      '</b>는 이제 쓰지 않아요 (상위 분류 전체, 장르 단위 비슷). 직접 다룬 하위 장르를 골라 주세요. 저장하면 지워져요.' : '';
+    $('#pfLegacy').classList.toggle('hidden', !old.length);
     $('#btnPfDelete').classList.toggle('hidden', !portfolios.some(function (p) { return p.id === pfEditing.id; }));
   }
   function openPfDialog(id) {
@@ -781,7 +807,10 @@
   function savePf() {
     var title = $('#pfTitle').value.trim();
     if (!title) { toast('포트폴리오 제목을 써 주세요'); return false; }
-    if (!Object.keys(pfEditing.g).length || !Object.keys(pfEditing.r).length) { toast('장르와 기획 직무를 하나 이상 골라 주세요'); return false; }
+    var keep = pfPicked(pfEditing);
+    if (!keep.g.length || !keep.r.length) { toast('장르와 기획 직무를 하나 이상 골라 주세요'); return false; }
+    pfEditing.g = {}; keep.g.forEach(function (id) { pfEditing.g[id] = 'd'; });
+    pfEditing.r = {}; keep.r.forEach(function (id) { pfEditing.r[id] = 'd'; });
     pfEditing.title = title.slice(0, 60);
     var list = portfolios.slice(), i = list.map(function (x) { return x.id; }).indexOf(pfEditing.id);
     if (i >= 0) list[i] = pfEditing; else list.push(pfEditing);
@@ -1207,8 +1236,7 @@
       var b = e.target.closest('[data-pf-tag]');
       if (!b) return;
       var map = pfEditing[b.dataset.pfKind], id = b.dataset.pfTag;
-      map[id] = !map[id] ? 'd' : map[id] === 'd' ? 'n' : undefined; // 누를 때마다 직접 → 비슷 → 해제
-      if (!map[id]) delete map[id];
+      if (map[id] === 'd') delete map[id]; else map[id] = 'd'; // 누르면 켜고 끄기 ('비슷'은 격자가 직무별 기준으로 정한다)
       renderPfDialog();
     });
     $('#btnPfSave').addEventListener('click', function (e) { if (!savePf()) e.preventDefault(); else toast('포트폴리오를 저장했어요'); });

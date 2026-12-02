@@ -317,3 +317,16 @@ dialog:has(.dlg-wide) { width: min(760px, 96vw); }
 }
 .main { min-width: 0; }
 .dgrid td.tot, .dgrid thead th.tot { min-width: 44px; }
+
+.pf-root { font-size: 12px; font-weight: 700; color: var(--muted); min-width: 96px; align-self: center; }
+.pf-group { align-items: center; }
+.pf-tag.d { background: #1f2430; color: #fff; border-color: #1f2430; }
+.pf-legacy { background: #fff4e6; border: 1px solid #ffd8a8; color: #7c4a03; border-radius: 8px; padding: 6px 10px; }
+.sim-guide { margin-top: 12px; font-size: 12px; }
+.sim-guide summary { cursor: pointer; font-weight: 700; color: var(--text); }
+.sim-rows { margin-top: 8px; border-top: 1px solid var(--line); }
+.sim-row { display: grid; grid-template-columns: 140px 1fr; gap: 8px; padding: 6px 0; border-bottom: 1px solid #eef0f4; }
+.sim-role { font-weight: 700; }
+.sim-groups { display: flex; flex-wrap: wrap; gap: 4px 12px; color: var(--muted); }
+.sim-g b { color: var(--text); font-weight: 600; margin-right: 2px; }
+@media (max-width: 760px) { .sim-row { grid-template-columns: 1fr; } }

@@ -206,7 +206,8 @@
   <dialog id="dlgPortfolio">
     <form method="dialog" class="dlg dlg-wide">
       <h2>내 포트폴리오</h2>
-      <p>제목을 쓰고 이 포트폴리오로 지원할 수 있는 장르와 기획 직무를 고르세요. 태그를 한 번 누르면 <b class="pf-d-text">직접</b>(그 장르, 직무를 직접 다룸), 두 번 누르면 <b class="pf-n-text">비슷</b>(메카닉이 비슷해 지원 가능), 세 번 누르면 해제돼요. 상위 분류를 고르면 하위 분류가 전부 들어가요.</p>
+      <p>제목을 쓰고 이 포트폴리오에서 <b>직접 다룬</b> 장르와 기획 직무를 고르세요. 비슷해서 지원 가능한 칸은 격자가 직무마다 정한 기준(격자 아래 '비슷 판단 기준')으로 따로 표시해요. 예) 레벨 디자인이면 오픈월드 던전 포트폴리오가 MMORPG, 액션 RPG 레벨에도 걸리지만, BM 에서는 MMORPG 와 수집형을 다르게 봐요.</p>
+      <p class="pf-legacy hidden" id="pfLegacy"></p>
       <label class="field">제목 <input type="text" id="pfTitle" maxlength="60" placeholder="예) 운빨존많겜 업데이트 제안서"></label>
       <div class="field-label">장르</div>
       <div class="pf-tags" id="pfGenres"></div>
@@ -225,6 +226,7 @@
 
   <script src="config.js"></script>
   <script src="taxonomy.js"></script>
+  <script src="similarity.js"></script>
   <script src="xlsx.js"></script>
   <script src="app.js"></script>
 </body>
