@@ -122,28 +122,30 @@
     </aside>
 
     <main class="main">
+      <div class="pf-bar" id="pfBar"></div>
       <div class="summary" id="summary"></div>
 
       <div class="toolbar">
         <div class="count" id="count"></div>
         <div class="tools">
+          <button class="btn grid-btn" id="btnGrid" type="button" aria-pressed="false" title="장르 × 기획 직무 격자로 공고 수와 내 포트폴리오 보기">▦ 격자</button>
           <button class="btn only-btn only-fav" data-only="fav" data-label="즐겨찾기" type="button" aria-pressed="false" title="즐겨찾기한 공고만 모아 보기">☆ 즐겨찾기</button>
           <button class="btn only-btn only-applied" data-only="applied" data-label="지원함" type="button" aria-pressed="false" title="지원한 공고만 모아 보기">✓ 지원함</button>
-          <select id="sort" aria-label="정렬">
+          <select data-list-tool="1" id="sort" aria-label="정렬">
             <option value="reg">최신 등록순</option>
             <option value="deadline">마감 임박순</option>
             <option value="match">매칭 높은순</option>
             <option value="company">회사명순</option>
           </select>
-          <select id="batch" aria-label="한 번에 열 개수" title="한 번에 열 탭 개수">
+          <select data-list-tool="1" id="batch" aria-label="한 번에 열 개수" title="한 번에 열 탭 개수">
             <option value="0">전부</option>
             <option value="5">5개씩</option>
             <option value="10">10개씩</option>
             <option value="20">20개씩</option>
           </select>
-          <button class="btn" id="btnOpen" type="button">새 탭으로 열기</button>
-          <button class="btn primary" id="btnExcel" type="button">엑셀 다운로드</button>
-          <button class="btn ghost" id="btnMarkApplied" type="button" title="선택한 공고를 지원함으로 표시">✓ 지원함 표시</button>
+          <button class="btn" data-list-tool="1" id="btnOpen" type="button">새 탭으로 열기</button>
+          <button class="btn primary" data-list-tool="1" id="btnExcel" type="button">엑셀 다운로드</button>
+          <button class="btn ghost" data-list-tool="1" id="btnMarkApplied" type="button" title="선택한 공고를 지원함으로 표시">✓ 지원함 표시</button>
         </div>
       </div>
       <div class="popup-help hidden" id="popupHelp">
@@ -198,6 +200,24 @@
       <div class="row"><button class="btn small" type="button" id="btnCustomAdd">추가</button></div>
       <ul class="custom-list" id="customList"></ul>
       <div class="dlg-actions"><button class="btn primary" value="close">닫기</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="dlgPortfolio">
+    <form method="dialog" class="dlg dlg-wide">
+      <h2>내 포트폴리오</h2>
+      <p>제목을 쓰고 이 포트폴리오로 지원할 수 있는 장르와 기획 직무를 고르세요. 태그를 한 번 누르면 <b class="pf-d-text">직접</b>(그 장르, 직무를 직접 다룸), 두 번 누르면 <b class="pf-n-text">비슷</b>(메카닉이 비슷해 지원 가능), 세 번 누르면 해제돼요. 상위 분류를 고르면 하위 분류가 전부 들어가요.</p>
+      <label class="field">제목 <input type="text" id="pfTitle" maxlength="60" placeholder="예) 운빨존많겜 업데이트 제안서"></label>
+      <div class="field-label">장르</div>
+      <div class="pf-tags" id="pfGenres"></div>
+      <div class="field-label">기획 직무</div>
+      <div class="pf-tags" id="pfRoles"></div>
+      <div class="dlg-actions">
+        <button class="btn ghost danger" type="button" id="btnPfDelete">삭제</button>
+        <span class="spacer"></span>
+        <button class="btn ghost" value="cancel" formnovalidate>취소</button>
+        <button class="btn primary" id="btnPfSave" value="save">저장</button>
+      </div>
     </form>
   </dialog>
 

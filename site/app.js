@@ -21,7 +21,7 @@
   ];
   var DEFAULT_STATE = {
     inc: [], exc: [], lvl: 2, q: '', career: '', edu: '', reg: '', regions: [], employs: [],
-    hideExpired: true, hideApplied: false, showHidden: false, only: '', sort: 'reg', preset: '',
+    hideExpired: true, hideApplied: false, showHidden: false, only: '', sort: 'reg', preset: '', grid: false,
   };
   // 모아보기: 목록 위 버튼으로 켜고, 한 번에 하나만 켜진다
   var ONLY_VIEWS = {
@@ -121,6 +121,8 @@
   var batchSize = LS.get('batch', '0');
   // 즐겨찾기 {공고 id: 추가한 날}. 동기화 서버를 다시 배포하지 않아도 되도록 서버가 이미 받는 'prefs'에 함께 저장한다
   var favs = LS.get('fav', {});
+  // 내 포트폴리오 [{ id, title, g: {장르 태그: 'd'|'n'}, r: {직무 태그: 'd'|'n'} }]. d 직접 다룸, n 비슷해 지원 가능. favs 와 같이 'prefs'에 저장
+  var portfolios = LS.get('portfolios', []);
   var keepLinkView = !!location.hash; // 링크(#…)로 열었으면 첫 동기화 때 서버의 필터 대신 링크의 필터를 쓴다
   var since = '';
   var updating = false;
@@ -134,6 +136,8 @@
     o.lvl = [1, 2, 3].indexOf(Number(o.lvl)) >= 0 ? Number(o.lvl) : 2;
     if (s && s.onlyFav && !s.only) o.only = 'fav'; // 예전에 저장된 보기
     if (!ONLY_VIEWS[o.only]) o.only = '';
+    o.grid = !!o.grid;
+    if (o.grid) o.only = '';
     return o;
   }
   function stateFromHash() {
@@ -148,6 +152,7 @@
     if (p.has('ha')) s.hideApplied = p.get('ha') === '1';
     if (p.has('sh')) s.showHidden = p.get('sh') === '1';
     if (p.has('only')) s.only = p.get('only');
+    if (p.has('grid')) s.grid = p.get('grid') === '1';
     else if (p.get('fv') === '1') s.only = 'fav'; // 예전 링크
     return s;
   }
@@ -167,6 +172,7 @@
     if (s.showHidden) p.set('sh', '1');
     if (s.only) p.set('only', s.only);
     if (s.sort !== 'reg') p.set('sort', s.sort);
+    if (s.grid) p.set('grid', '1');
     return p.toString();
   }
   function syncHash() {
@@ -216,6 +222,7 @@
     LS.set('expanded', Array.from(expanded));
     LS.set('batch', batchSize);
     LS.set('fav', favs);
+    LS.set('portfolios', portfolios);
   }
   function applyOpLocal(o) {
     if (marks[o.key]) {
@@ -229,6 +236,7 @@
       expanded = new Set(o.value.expanded || []);
       batchSize = String(o.value.batch || '0');
       favs = Object.assign({}, o.value.fav || {});
+      portfolios = (o.value.portfolios || []).slice();
     }
   }
   /** 기록을 바꾸는 유일한 통로: 화면에 바로 반영하고 서버에 보낼 작업으로 쌓는다 */
@@ -247,7 +255,7 @@
     syncTimer = setTimeout(flushSync, 600);
   }
   function viewSnapshot() { return JSON.parse(JSON.stringify(state)); }
-  function savePrefs() { change({ op: 'replace', key: 'prefs', value: { expanded: Array.from(expanded), batch: batchSize, fav: favs } }); }
+  function savePrefs() { change({ op: 'replace', key: 'prefs', value: { expanded: Array.from(expanded), batch: batchSize, fav: favs, portfolios: portfolios } }); }
   function setFav(id, on) {
     favs = Object.assign({}, favs);
     if (on) favs[id] = todayStr(); else delete favs[id];
@@ -269,6 +277,7 @@
     if (d.prefs && d.prefs.expanded) expanded = new Set(d.prefs.expanded);
     if (d.prefs && d.prefs.batch != null) batchSize = String(d.prefs.batch);
     if (d.prefs) favs = Object.assign({}, d.prefs.fav || {});
+    if (d.prefs && d.prefs.portfolios) portfolios = d.prefs.portfolios.slice();
     syncQueue.forEach(applyOpLocal); // 아직 못 보낸 변경은 다시 얹는다
     if (keepLinkView) {
       keepLinkView = false;
@@ -328,9 +337,13 @@
       var ids = d.custom.map(function (x) { return x.id; });
       var moreCustom = customTags.filter(function (x) { return ids.indexOf(x.id) < 0; });
       if (moreCustom.length) ops.push({ op: 'replace', key: 'custom', value: d.custom.concat(moreCustom) });
+      var srvPf = (d.prefs && d.prefs.portfolios) || [];
+      var pfIds = srvPf.map(function (x) { return x.id; });
+      var morePf = portfolios.filter(function (x) { return pfIds.indexOf(x.id) < 0; });
       syncQueue = syncQueue.concat(ops);
       LS.set('syncQueue', syncQueue);
       LS.set('synced', true);
+      if (morePf.length) { applyServerState(srv); portfolios = srvPf.concat(morePf); savePrefs(); render(); return; }
       applyServerState(srv);
       if (syncQueue.length) flushSync(); else setSync('ok');
     } catch (e) { setSync('error'); }
@@ -609,6 +622,175 @@
     $('#list').innerHTML = html;
   }
 
+
+  // ───────────────────────────────── 격자 보기: 장르 × 기획 직무 공고 수와 내 포트폴리오
+  function gridRows() {
+    var out = [];
+    tax.tags.filter(function (t) { return t.group === 'genre' && !t.parent; }).forEach(function (root) {
+      out.push({ t: root, root: true });
+      root.children.forEach(function (c) { out.push({ t: c, root: false, parent: root }); });
+    });
+    return out;
+  }
+  function gridCols() { return tax.tags.filter(function (t) { return t.group === 'role'; }); }
+  var LV = { d: 2, n: 1 };
+  /** 포트폴리오 하나가 장르(또는 직무) 태그 하나를 얼마나 덮는지: 2 직접, 1 비슷, 0 없음 */
+  function pfLevel(map, t) {
+    map = map || {};
+    var own = LV[map[t.id]] || 0;
+    if (t.parent) own = Math.max(own, LV[map[t.parent]] || 0); // 상위 분류를 고르면 하위 전부
+    if (t.children && t.children.length && !own) {
+      // 상위 행은 하위 중 하나라도 덮이면 '비슷'
+      if (t.children.some(function (c) { return map[c.id]; })) own = 1;
+    }
+    return own;
+  }
+  function cellCover(g, r) {
+    var out = [];
+    portfolios.forEach(function (p, i) {
+      var lv = Math.min(pfLevel(p.g, g), pfLevel(p.r, r));
+      if (lv) out.push({ i: i, lv: lv });
+    });
+    return out;
+  }
+  function gridBase() {
+    return data.jobs.filter(function (j) {
+      if (!baseFilter(j)) return false;
+      for (var i = 0; i < state.exc.length; i++) if (hit(j, state.exc[i])) return false;
+      return true;
+    });
+  }
+  function heatClass(n, max) {
+    if (!n) return 'h0';
+    var x = n / (max || 1);
+    return x <= 0.1 ? 'h1' : x <= 0.25 ? 'h2' : x <= 0.5 ? 'h3' : x <= 0.75 ? 'h4' : 'h5';
+  }
+  function renderGrid() {
+    var rows = gridRows(), cols = gridCols(), base = gridBase();
+    var cnt = {}, rowTot = {}, colTot = {};
+    base.forEach(function (j) {
+      var rs = cols.filter(function (c) { return hit(j, c.id); });
+      rows.forEach(function (row) {
+        if (!hit(j, row.t.id)) return;
+        rowTot[row.t.id] = (rowTot[row.t.id] || 0) + 1;
+        rs.forEach(function (c) { var k = row.t.id + '|' + c.id; cnt[k] = (cnt[k] || 0) + 1; });
+      });
+      rs.forEach(function (c) { colTot[c.id] = (colTot[c.id] || 0) + 1; });
+    });
+    var max = 0, cells = [];
+    rows.forEach(function (row) {
+      cols.forEach(function (c) {
+        var n = cnt[row.t.id + '|' + c.id] || 0;
+        if (!row.root) { max = Math.max(max, n); if (n && !cellCover(row.t, c).length) cells.push({ g: row.t, r: c, n: n }); }
+      });
+    });
+    cells.sort(function (a, b) { return b.n - a.n; });
+    var gaps = cells.slice(0, 10);
+    var gapSet = new Set(gaps.map(function (x) { return x.g.id + '|' + x.r.id; }));
+
+    var h = '';
+    if (gaps.length && portfolios.length) {
+      h += '<div class="gap-list"><span class="pf-title">빈 곳 상위</span>';
+      gaps.forEach(function (x) {
+        h += '<button type="button" class="gap-chip" data-cell-g="' + x.g.id + '" data-cell-r="' + x.r.id + '">' + esc(x.g.label) + ' × ' + esc(x.r.label) + ' <b>' + x.n + '</b></button>';
+      });
+      h += '</div>';
+    }
+    h += '<div class="grid-scroll"><table class="dgrid"><thead><tr><th class="corner">장르 \\ 직무</th><th class="tot">전체</th>';
+    cols.forEach(function (c) { h += '<th><button type="button" data-cell-r="' + c.id + '">' + esc(c.label) + '</button></th>'; });
+    h += '</tr></thead><tbody>';
+    rows.forEach(function (row) {
+      var g = row.t;
+      h += '<tr class="' + (row.root ? 'root' : 'child') + '"><th><button type="button" data-cell-g="' + g.id + '">' + esc(g.label) + '</button></th>';
+      h += '<td class="tot">' + (rowTot[g.id] || '') + '</td>';
+      cols.forEach(function (c) {
+        var n = cnt[g.id + '|' + c.id] || 0;
+        var cov = cellCover(g, c);
+        var best = cov.reduce(function (m, x) { return Math.max(m, x.lv); }, 0);
+        var cls = heatClass(n, max) + (best === 2 ? ' cov-d' : best === 1 ? ' cov-n' : '') + (gapSet.has(g.id + '|' + c.id) ? ' gap' : '');
+        var badges = cov.map(function (x) { return '<i class="' + (x.lv === 2 ? 'd' : 'n') + '">' + (x.i + 1) + '</i>'; }).join('');
+        h += '<td class="' + cls + '" data-cell-g="' + g.id + '" data-cell-r="' + c.id + '" title="' + esc(g.label + ' × ' + c.label + ' ' + n + '건') + '">' +
+          (badges ? '<span class="pfb">' + badges + '</span>' : '') + '<span class="n">' + (n || '') + '</span></td>';
+      });
+      h += '</tr>';
+    });
+    h += '<tr class="sum"><th>전체</th><td class="tot">' + base.length + '</td>';
+    cols.forEach(function (c) { h += '<td class="tot">' + (colTot[c.id] || '') + '</td>'; });
+    h += '</tr></tbody></table></div>';
+    h += '<div class="grid-legend"><span><i class="lg h2"></i><i class="lg h4"></i> 공고 수 (진할수록 많음)</span>' +
+      '<span><i class="pfb-lg d">1</i> 포트폴리오가 직접 다룸</span><span><i class="pfb-lg n">1</i> 비슷해서 지원 가능</span>' +
+      '<span><i class="lg gap"></i> 포트폴리오 없음, 공고 많은 순 10칸</span>' +
+      '<span class="muted">지원 조건(경력, 지역 등), 제외한 분류, 매칭 범위가 그대로 적용돼요. 한 공고가 여러 장르, 직무에 걸리면 칸마다 셉니다.</span></div>';
+    $('#list').classList.remove('only-view');
+    $('#list').innerHTML = '<div class="grid-view">' + h + '</div>';
+  }
+  /** 목록, 격자 어디서든 맨 위에 보이는 내 포트폴리오 줄 */
+  function renderPfBar() {
+    var h = '<span class="pf-title">내 포트폴리오</span>';
+    portfolios.forEach(function (p, i) {
+      h += '<button type="button" class="pf-chip" data-pf-edit="' + esc(p.id) + '" title="눌러서 고치기"><span class="pf-no">' + (i + 1) + '</span>' + esc(p.title) + '</button>';
+    });
+    h += '<button type="button" class="btn small primary" data-pf-add="1">+ 포트폴리오 추가</button>';
+    if (!portfolios.length) h += '<span class="pf-empty">만든 포트폴리오의 제목과 장르, 직무를 넣으면 격자에서 지원 가능한 칸과 비어 있는 칸을 보여 줘요</span>';
+    if (!state.grid) h += '<button type="button" class="link pf-grid-link" data-pf-grid="1">▦ 격자로 보기</button>';
+    $('#pfBar').innerHTML = h;
+  }
+  function openCell(g, r) {
+    var inc = [];
+    if (g) inc.push(g);
+    if (r) inc.push(r);
+    state.inc = inc;
+    state.grid = false;
+    state.only = '';
+    selected.clear();
+    commit();
+    window.scrollTo(0, 0);
+  }
+
+  // ───────────────────────────────── 포트폴리오 편집
+  var pfEditing = null; // { id, title, g, r }
+  function pfChipsHtml(group, map) {
+    var h = '';
+    var roots = tax.tags.filter(function (t) { return t.group === group && !t.parent; });
+    roots.forEach(function (root) {
+      var list = group === 'genre' ? [root].concat(root.children) : [root];
+      if (group === 'genre') h += '<div class="pf-group">';
+      list.forEach(function (t) {
+        var v = map[t.id] || '';
+        h += '<button type="button" class="pf-tag ' + (v === 'd' ? 'd' : v === 'n' ? 'n' : '') + (t.parent ? '' : ' rootish') +
+          '" data-pf-tag="' + t.id + '" data-pf-kind="' + (group === 'genre' ? 'g' : 'r') + '">' + esc(t.label) +
+          (v === 'd' ? ' · 직접' : v === 'n' ? ' · 비슷' : '') + '</button>';
+      });
+      if (group === 'genre') h += '</div>';
+    });
+    return h;
+  }
+  function renderPfDialog() {
+    $('#pfGenres').innerHTML = pfChipsHtml('genre', pfEditing.g);
+    $('#pfRoles').innerHTML = pfChipsHtml('role', pfEditing.r);
+    $('#btnPfDelete').classList.toggle('hidden', !portfolios.some(function (p) { return p.id === pfEditing.id; }));
+  }
+  function openPfDialog(id) {
+    var p = portfolios.filter(function (x) { return x.id === id; })[0];
+    pfEditing = p ? JSON.parse(JSON.stringify(p)) : { id: 'pf' + Date.now().toString(36), title: '', g: {}, r: {} };
+    $('#pfTitle').value = pfEditing.title;
+    renderPfDialog();
+    $('#dlgPortfolio').showModal();
+    setTimeout(function () { $('#pfTitle').focus(); }, 30);
+  }
+  function savePf() {
+    var title = $('#pfTitle').value.trim();
+    if (!title) { toast('포트폴리오 제목을 써 주세요'); return false; }
+    if (!Object.keys(pfEditing.g).length || !Object.keys(pfEditing.r).length) { toast('장르와 기획 직무를 하나 이상 골라 주세요'); return false; }
+    pfEditing.title = title.slice(0, 60);
+    var list = portfolios.slice(), i = list.map(function (x) { return x.id; }).indexOf(pfEditing.id);
+    if (i >= 0) list[i] = pfEditing; else list.push(pfEditing);
+    portfolios = list;
+    savePrefs();
+    render();
+    return true;
+  }
+
   var lastResult = { base: [], res: [] };
   function render() {
     if (!tax) return;
@@ -620,7 +802,9 @@
 
     renderTree(r.base);
     renderSummary();
-    renderList(r.res);
+    $('.main').classList.toggle('grid-mode', !!state.grid);
+    renderPfBar();
+    if (state.grid) renderGrid(); else renderList(r.res);
 
     var allRegions = {}, allEmploys = {};
     data.jobs.forEach(function (j) {
@@ -642,6 +826,8 @@
     $('#batch').value = batchSize;
     ['hideExpired', 'hideApplied', 'showHidden'].forEach(function (k) { $('#' + k).checked = !!state[k]; });
 
+    $('#btnGrid').classList.toggle('on', !!state.grid);
+    $('#btnGrid').setAttribute('aria-pressed', !!state.grid);
     var n = r.res.length, s = selected.size;
     $('#count').innerHTML = '<b>' + n + '</b>건' + (data.jobs.length ? ' <span class="op">/ 전체 ' + data.jobs.length + '</span>' : '') +
       (s ? '<span class="sel">선택 ' + s + '건</span>' : '');
@@ -649,6 +835,7 @@
     $('#btnOpen').textContent = '새 탭으로 열기 (' + target + ')';
     $('#btnExcel').textContent = '엑셀 다운로드 (' + target + ')';
     $('#btnMarkApplied').disabled = !s;
+    if (state.grid) $('#count').innerHTML = '<b>장르 × 기획 직무</b> <span class="op">칸을 누르면 그 공고만 목록으로 보여요</span>';
     document.querySelectorAll('[data-only]').forEach(function (b) {
       var k = b.dataset.only, v = ONLY_VIEWS[k], on = state.only === k;
       var cnt = data.jobs.filter(function (j) { return v.mark(j.id); }).length;
@@ -954,6 +1141,12 @@
 
     $('#list').addEventListener('click', function (e) {
       var t = e.target;
+      if (state.grid) {
+        var gb = t.closest('[data-cell-g], [data-cell-r]');
+        if (!gb) return;
+        openCell(gb.dataset.cellG, gb.dataset.cellR);
+        return;
+      }
       if (t.id === 'selAll') {
         lastResult.res.forEach(function (j) { if (t.checked) selected.add(j.id); else selected.delete(j.id); });
         render();
@@ -990,12 +1183,42 @@
     document.querySelectorAll('[data-only]').forEach(function (b) {
       b.addEventListener('click', function () {
         state.only = state.only === b.dataset.only ? '' : b.dataset.only;
+        state.grid = false;
         selected.clear();
         commit();
         window.scrollTo(0, 0);
       });
     });
     $('#btnOpen').addEventListener('click', openTabs);
+    $('#pfBar').addEventListener('click', function (e) {
+      var b = e.target.closest('button');
+      if (!b) return;
+      if (b.dataset.pfAdd) openPfDialog(null);
+      else if (b.dataset.pfEdit) openPfDialog(b.dataset.pfEdit);
+      else if (b.dataset.pfGrid) { state.grid = true; state.only = ''; selected.clear(); commit(); }
+    });
+    $('#btnGrid').addEventListener('click', function () {
+      state.grid = !state.grid;
+      if (state.grid) state.only = '';
+      selected.clear();
+      commit();
+    });
+    $('#dlgPortfolio').addEventListener('click', function (e) {
+      var b = e.target.closest('[data-pf-tag]');
+      if (!b) return;
+      var map = pfEditing[b.dataset.pfKind], id = b.dataset.pfTag;
+      map[id] = !map[id] ? 'd' : map[id] === 'd' ? 'n' : undefined; // 누를 때마다 직접 → 비슷 → 해제
+      if (!map[id]) delete map[id];
+      renderPfDialog();
+    });
+    $('#btnPfSave').addEventListener('click', function (e) { if (!savePf()) e.preventDefault(); else toast('포트폴리오를 저장했어요'); });
+    $('#btnPfDelete').addEventListener('click', function () {
+      if (!confirm('‘' + pfEditing.title + '’ 포트폴리오를 지울까요?')) return;
+      portfolios = portfolios.filter(function (x) { return x.id !== pfEditing.id; });
+      savePrefs();
+      $('#dlgPortfolio').close();
+      render();
+    });
     $('#btnExcel').addEventListener('click', exportExcel);
     $('#btnMarkApplied').addEventListener('click', function () {
       var now = todayStr();
