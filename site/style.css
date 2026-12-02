@@ -330,3 +330,15 @@ dialog:has(.dlg-wide) { width: min(760px, 96vw); }
 .sim-groups { display: flex; flex-wrap: wrap; gap: 4px 12px; color: var(--muted); }
 .sim-g b { color: var(--text); font-weight: 600; margin-right: 2px; }
 @media (max-width: 760px) { .sim-row { grid-template-columns: 1fr; } }
+
+/* 격자 폭: 데스크톱에서는 가로 스크롤 없이 한 화면에, 좁은 화면만 가로 스크롤 */
+.dgrid { table-layout: fixed; width: 100%; min-width: 760px; }
+.dgrid col.c-genre { width: 150px; }
+.dgrid col.c-tot { width: 44px; }
+.dgrid td { min-width: 0; }
+.dgrid td.tot, .dgrid thead th.tot { min-width: 0; }
+.dgrid thead th { padding: 6px 2px; }
+.dgrid thead th button { width: 100%; white-space: normal; word-break: keep-all; line-height: 1.2; }
+.dgrid tbody th { overflow: hidden; text-overflow: ellipsis; }
+.dgrid tr.child th button { padding-left: 10px; }
+@media (max-width: 760px) { .dgrid col.c-genre { width: 110px; } }

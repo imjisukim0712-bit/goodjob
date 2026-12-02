@@ -632,6 +632,9 @@
     });
     return out;
   }
+  // 격자 열 머리는 짧게 (가로 스크롤 없이 한 화면에 들어가게). 원래 이름은 마우스를 올리면 보인다
+  var ROLE_SHORT = { generalist: '제너럴·AI', system: '시스템', content: '콘텐츠', combat: '전투', level: '레벨·월드', balance: '밸런스',
+    narrative: '시나리오', bm: 'BM', live: '라이브', uiux: 'UI·UX', pm: 'PM·PD', tech: '연출·테크', analytics: '데이터' };
   function gridCols() { return tax.tags.filter(function (t) { return t.group === 'role'; }); }
   var SIM = window.GJ_SIMILAR;
   /** 포트폴리오에서 고른 하위 장르, 직무 (예전에 고른 상위 분류와 '비슷' 표시는 쓰지 않는다) */
@@ -699,8 +702,9 @@
       });
       h += '</div>';
     }
-    h += '<div class="grid-scroll"><table class="dgrid"><thead><tr><th class="corner">장르 \\ 직무</th><th class="tot">전체</th>';
-    cols.forEach(function (c) { h += '<th><button type="button" data-cell-r="' + c.id + '">' + esc(c.label) + '</button></th>'; });
+    h += '<div class="grid-scroll"><table class="dgrid"><colgroup><col class="c-genre"><col class="c-tot">' + cols.map(function () { return '<col>'; }).join('') + '</colgroup>' +
+      '<thead><tr><th class="corner">장르 \\ 직무</th><th class="tot">전체</th>';
+    cols.forEach(function (c) { h += '<th title="' + esc(c.label) + '"><button type="button" data-cell-r="' + c.id + '">' + esc(ROLE_SHORT[c.id] || c.label).replace(/·/g, '·<wbr>') + '</button></th>'; });
     h += '</tr></thead><tbody>';
     rows.forEach(function (row) {
       var g = row.t;
