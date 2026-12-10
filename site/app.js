@@ -21,15 +21,28 @@
   ];
   var DEFAULT_STATE = {
     inc: [], exc: [], lvl: 2, q: '', career: '', edu: '', reg: '', regions: [], employs: [],
-    hideExpired: true, hideApplied: false, showHidden: false, only: '', sort: 'reg', preset: '', grid: false,
+    hideExpired: true, hideApplied: false, showHidden: false, only: '', sort: 'reg', preset: '', grid: false, appStatus: '',
   };
   // 모아보기: 목록 위 버튼으로 켜고, 한 번에 하나만 켜진다
   var ONLY_VIEWS = {
     fav: { label: '즐겨찾기', on: '★', off: '☆', mark: function (id) { return favs[id]; },
       empty: '아직 즐겨찾기한 공고가 없어요. 공고 제목 왼쪽의 <b>☆</b>를 누르면 여기에 모여요.' },
-    applied: { label: '지원한 공고', on: '✓', off: '✓', mark: function (id) { return marks.applied[id]; },
-      empty: '아직 지원함으로 표시한 공고가 없어요. 공고 오른쪽 <b>✓ 지원</b>을 누르면 여기에 모여요.' },
+    applied: { label: '지원 현황', on: '✓', off: '✓', mark: function (id) { return marks.apps[id]; },
+      empty: '아직 지원 기록이 없어요. 공고 오른쪽 <b>✓ 지원</b>을 누르면 여기에 쌓여요.' },
   };
+  // 지원 진행 상태 (지원 기록의 s, 진행 기록 h의 s)
+  var APP_STATUS = [
+    { id: 'applied', label: '지원 완료', short: '지원' },
+    { id: 'doc', label: '서류 합격', short: '서류합격' },
+    { id: 'test', label: '과제·테스트', short: '과제' },
+    { id: 'interview', label: '면접', short: '면접' },
+    { id: 'offer', label: '최종 합격', short: '최종합격' },
+    { id: 'rejected', label: '불합격', short: '불합격' },
+    { id: 'withdrawn', label: '지원 철회', short: '철회' },
+  ];
+  var APP_BY = {};
+  APP_STATUS.forEach(function (x) { APP_BY[x.id] = x; });
+  var APP_DONE = { offer: 1, rejected: 1, withdrawn: 1 }; // 끝난 지원 (나머지는 '진행 중')
 
   // ───────────────────────────────── 유틸
   function $(sel, el) { return (el || document).querySelector(sel); }
@@ -114,7 +127,9 @@
   var state = null;
   var selected = new Set();
   var openedEvidence = new Set();
-  var marks = { applied: LS.get('applied', {}), hidden: LS.get('hidden', {}), opened: LS.get('opened', {}) };
+  // applied: 예전 '지원함' 표시(날짜만). 지금은 apps(지원 기록)로 옮겨 쓴다
+  var marks = { applied: LS.get('applied', {}), hidden: LS.get('hidden', {}), opened: LS.get('opened', {}), apps: LS.get('apps', {}) };
+  var jobIndex = {}; // 공고 id → 공고
   var customTags = LS.get('custom', []);
   var presetsList = LS.get('presets', []);
   var expanded = new Set(LS.get('expanded', ['casual']));
@@ -138,6 +153,7 @@
     if (!ONLY_VIEWS[o.only]) o.only = '';
     o.grid = !!o.grid;
     if (o.grid) o.only = '';
+    if (['', 'active'].indexOf(o.appStatus) < 0 && !APP_BY[o.appStatus]) o.appStatus = '';
     return o;
   }
   function stateFromHash() {
@@ -216,6 +232,7 @@
     LS.set('applied', marks.applied);
     LS.set('hidden', marks.hidden);
     LS.set('opened', marks.opened);
+    LS.set('apps', marks.apps);
     LS.set('presets', presetsList);
     LS.set('custom', customTags);
     LS.set('state', state);
@@ -271,6 +288,7 @@
     marks.applied = d.applied || {};
     marks.hidden = d.hidden || {};
     marks.opened = d.opened || {};
+    marks.apps = d.apps || {};
     presetsList = d.presets || [];
     customTags = d.custom || [];
     if (d.view && !keepLinkView) state = normState(d.view);
@@ -283,6 +301,7 @@
       keepLinkView = false;
       change({ op: 'replace', key: 'view', value: viewSnapshot() });
     }
+    maintainApps();
     cacheLocal();
     if (tax) {
       if (JSON.stringify(customTags) !== beforeCustom) rebuildTaxonomy();
@@ -328,8 +347,9 @@
       var r = await api('/api/state');
       if (!r.ok) throw new Error('HTTP ' + r.status);
       var srv = await r.json(), d = srv.data, ops = [];
-      ['applied', 'hidden', 'opened'].forEach(function (k) {
-        Object.keys(marks[k]).forEach(function (id) { if (!(id in d[k])) ops.push({ op: 'set', key: k, id: id, value: marks[k][id] }); });
+      ['applied', 'hidden', 'opened', 'apps'].forEach(function (k) {
+        var srvMap = d[k] || {};
+        Object.keys(marks[k]).forEach(function (id) { if (!(id in srvMap)) ops.push({ op: 'set', key: k, id: id, value: marks[k][id] }); });
       });
       var names = d.presets.map(function (x) { return x.name; });
       var morePresets = presetsList.filter(function (x) { return names.indexOf(x.name) < 0; });
@@ -410,7 +430,7 @@
   function baseFilter(job) {
     if (!state.showHidden && marks.hidden[job.id]) return false;
     if (state.showHidden && !marks.hidden[job.id]) return false;
-    if (state.hideApplied && marks.applied[job.id]) return false;
+    if (state.hideApplied && marks.apps[job.id]) return false;
     if (state.hideExpired && job.deadlineDate && job.deadlineDate < todayStr()) return false;
     if (state.career !== '' && careerMin(job) > Number(state.career)) return false;
     if (state.edu !== '' && eduLevel(job) > Number(state.edu)) return false;
@@ -502,6 +522,11 @@
   // ───────────────────────────────── 렌더링: 요약
   function renderSummary() {
     var parts = [];
+    if (state.only === 'applied') {
+      $('#summary').innerHTML = '<span class="pill only-applied">✓ 지원 현황<button type="button" data-unonly aria-label="닫기">×</button></span> ' +
+        '<span class="op">지원일과 진행 상태를 기록해요. 상태 배지나 <b>✎ 기록</b>을 눌러 서류·과제·면접·합불을 남기세요. 게임잡에서 내려간 공고도 기록은 남아요.</span>';
+      return;
+    }
     if (state.only) {
       var v = ONLY_VIEWS[state.only];
       var ids = new Set(data.jobs.map(function (j) { return j.id; }));
@@ -586,7 +611,7 @@
       }).join('');
       var cls = ['job'];
       if (selected.has(j.id)) cls.push('selected');
-      if (marks.applied[j.id]) cls.push('applied');
+      if (marks.apps[j.id]) cls.push('applied');
       if (marks.hidden[j.id]) cls.push('is-hidden');
       if (marks.opened[j.id]) cls.push('opened');
       html += '<div class="' + cls.join(' ') + '" data-id="' + j.id + '">' +
@@ -595,9 +620,8 @@
         (favs[j.id] ? '즐겨찾기 해제 (' + esc(favs[j.id]) + ' 추가)' : '즐겨찾기') + '">' + (favs[j.id] ? '★' : '☆') + '</button>' +
         '<a class="title" href="' + esc(j.url) + '" target="_blank" rel="noopener" data-open="' + j.id + '">' + esc(j.title) + '</a>' +
         (isNew(j) ? '<span class="badge new">NEW</span>' : '') +
-        (marks.applied[j.id] ? '<span class="badge applied" title="' + esc(marks.applied[j.id]) + ' 지원">지원함 ' +
-          esc(String(marks.applied[j.id]).slice(5).replace('-', '/')) + '</span>' : '') +
-        (marks.opened[j.id] && !marks.applied[j.id] ? '<span class="badge opened">열어봄</span>' : '') +
+        (marks.apps[j.id] ? appBadge(j.id, marks.apps[j.id]) : '') +
+        (marks.opened[j.id] && !marks.apps[j.id] ? '<span class="badge opened">열어봄</span>' : '') +
         '<div class="meta">' + esc(j.company) + ' · ' + esc((j.devices || []).filter(function (d) { return d !== '관련없음'; }).join(', ') || '-') +
         (isOtherDuty(j) ? ' · <span class="duty">' + esc(j.duties.join(', ')) + '</span>' : '') +
         (j.regDate ? ' · ' + esc(j.regDate.slice(5).replace('-', '/')) + ' 등록' : '') + ' · ' + esc(j.employ || '') + '</div>' +
@@ -607,7 +631,8 @@
         '<div class="c"><span class="cell-label">지역</span>' + esc(j.region) + '</div>' +
         '<div class="c"><span class="cell-label">마감</span><div>' + ddayHtml(j) + '</div></div>' +
         '<div class="c acts">' +
-        '<button type="button" class="act' + (marks.applied[j.id] ? ' on' : '') + '" data-applied="' + j.id + '" title="지원함 표시">✓ 지원</button>' +
+        (marks.apps[j.id] ? '<button type="button" class="act on" data-app="' + j.id + '" title="지원일·진행 상태·메모 보기, 고치기">✎ 기록</button>'
+          : '<button type="button" class="act" data-applied="' + j.id + '" title="오늘 날짜로 지원 기록">✓ 지원</button>') +
         '<button type="button" class="act" data-hide="' + j.id + '" title="' + (marks.hidden[j.id] ? '숨김 해제' : '이 공고 숨기기') + '">' + (marks.hidden[j.id] ? '복원' : '숨김') + '</button>' +
         '</div>';
       if (openedEvidence.has(j.id)) {
@@ -622,6 +647,208 @@
     $('#list').innerHTML = html;
   }
 
+
+  // ───────────────────────────────── 지원 기록 · 지원 현황
+  function md(d) { return d ? String(d).slice(5).replace('-', '/') : ''; }
+  function gjUrl(id) { return 'https://www.gamejob.co.kr/Recruit/GI_Read/View?GI_No=' + encodeURIComponent(id); }
+  function appStatusOf(a) { return APP_BY[a.s] || APP_BY.applied; }
+  function appStatusDate(a) { var h = a.h || []; return h.length ? h[h.length - 1].d : a.d; }
+  function appBadge(id, a) {
+    var st = appStatusOf(a);
+    var tip = '지원 ' + a.d + ' · ' + st.label + ' ' + appStatusDate(a) + (a.m ? '\n' + a.m : '') + '\n눌러서 기록 보기·고치기';
+    return '<button type="button" class="badge app st-' + st.id + '" data-app="' + esc(id) + '" title="' + esc(tip) + '">' +
+      esc(st.label) + ' ' + esc(md(appStatusDate(a))) + '</button>';
+  }
+  function newApp(id) {
+    var j = jobIndex[id] || {}, d = todayStr();
+    return { d: d, s: 'applied', h: [{ s: 'applied', d: d }], m: '', t: j.title || '', c: j.company || '' };
+  }
+  function markAppliedNow(ids) {
+    var ops = ids.filter(function (id) { return !marks.apps[id]; })
+      .map(function (id) { return { op: 'set', key: 'apps', id: id, value: newApp(id) }; });
+    if (ops.length) change(ops);
+    return ops.length;
+  }
+  // 예전 '지원함' 표시(날짜만)를 지원 기록으로 옮기고, 제목·회사 사본이 빠진 기록을 채운다 (공고가 내려가도 이름이 남게)
+  function maintainApps() {
+    var ops = [];
+    Object.keys(marks.applied || {}).forEach(function (id) {
+      if (!marks.apps[id]) {
+        var a = newApp(id), d = String(marks.applied[id] || '').slice(0, 10);
+        if (/^\d{4}-\d{2}-\d{2}$/.test(d)) { a.d = d; a.h = [{ s: 'applied', d: d }]; }
+        ops.push({ op: 'set', key: 'apps', id: id, value: a });
+      }
+      ops.push({ op: 'del', key: 'applied', id: id });
+    });
+    Object.keys(marks.apps).forEach(function (id) {
+      var a = marks.apps[id], j = jobIndex[id];
+      if (j && (!a.t || !a.c)) ops.push({ op: 'set', key: 'apps', id: id, value: Object.assign({}, a, { t: a.t || j.title, c: a.c || j.company }) });
+    });
+    if (ops.length) change(ops);
+    if (data.jobs.length) fillGoneInfo();
+  }
+  // 게임잡에서 내려가 목록에 없는 공고는 서버가 게임잡 페이지에서 제목·회사명을 읽어 와 기록에 채운다
+  var infoTried = new Set();
+  async function fillGoneInfo() {
+    if (!API || !session()) return;
+    var ids = Object.keys(marks.apps).filter(function (id) {
+      return !jobIndex[id] && !marks.apps[id].t && !infoTried.has(id) && /^\d+$/.test(id);
+    }).slice(0, 20);
+    if (!ids.length) return;
+    ids.forEach(function (id) { infoTried.add(id); });
+    try {
+      var r = await api('/api/jobinfo?ids=' + ids.join(','));
+      if (!r.ok) return;
+      var info = (await r.json()).info || {};
+      var ops = Object.keys(info).filter(function (id) { return marks.apps[id]; }).map(function (id) {
+        var a = marks.apps[id];
+        return { op: 'set', key: 'apps', id: id, value: Object.assign({}, a, { t: a.t || info[id].t, c: a.c || info[id].c }) };
+      });
+      if (ops.length) { change(ops); render(); }
+    } catch (e) { /* 다음에 다시 */ }
+  }
+  function appsList() {
+    var words = (state.q || '').toLowerCase().split(/\s+/).filter(Boolean);
+    return Object.keys(marks.apps).map(function (id) {
+      var a = marks.apps[id], j = jobIndex[id];
+      return { id: id, a: a, j: j, title: (j && j.title) || a.t || ('공고 #' + id), company: (j && j.company) || a.c || '', url: (j && j.url) || gjUrl(id) };
+    }).filter(function (x) {
+      var hay = (x.title + ' ' + x.company + ' ' + (x.a.m || '')).toLowerCase();
+      return words.every(function (w) { return hay.indexOf(w) >= 0; });
+    });
+  }
+  function appInFilter(a) {
+    if (!state.appStatus) return true;
+    if (state.appStatus === 'active') return !APP_DONE[a.s];
+    return a.s === state.appStatus;
+  }
+  function sortedApps(list) {
+    return list.filter(function (x) { return appInFilter(x.a); }).sort(function (p, q) {
+      return (q.a.d || '').localeCompare(p.a.d || '') || appStatusDate(q.a).localeCompare(appStatusDate(p.a));
+    });
+  }
+  function appCounts(all) {
+    var c = { '': all.length, active: 0 };
+    all.forEach(function (x) { c[x.a.s] = (c[x.a.s] || 0) + 1; if (!APP_DONE[x.a.s]) c.active++; });
+    return c;
+  }
+  function renderApps() {
+    var all = appsList(), counts = appCounts(all), rows = sortedApps(all);
+    var h = '<div class="app-filter">';
+    [['', '전체'], ['active', '진행 중']].concat(APP_STATUS.map(function (x) { return [x.id, x.label]; })).forEach(function (p) {
+      h += '<button type="button" class="st-filter' + (p[0] && p[0] !== 'active' ? ' st-' + p[0] : ' plain') + (state.appStatus === p[0] ? ' on' : '') +
+        '" data-app-filter="' + p[0] + '" aria-pressed="' + (state.appStatus === p[0]) + '">' + esc(p[1]) + ' <span class="n">' + (counts[p[0]] || 0) + '</span></button>';
+    });
+    h += '</div>';
+    if (!rows.length) {
+      var msg = !Object.keys(marks.apps).length ? ONLY_VIEWS.applied.empty + ' 지원일과 서류·과제·면접·합불 결과를 기록할 수 있어요.'
+        : state.q ? '검색어에 맞는 지원 기록이 없어요.' : '이 상태의 지원 기록이 없어요.';
+      $('#list').innerHTML = '<div class="apps-view">' + h + '<div class="empty">' + msg + '</div></div>';
+      return;
+    }
+    h += '<div class="app-head"><div>상태</div><div>공고</div><div>지원일</div><div>진행 기록</div><div></div></div>';
+    rows.forEach(function (x) {
+      var a = x.a, st = appStatusOf(a);
+      var dplus = a.d ? daysBetween(a.d, todayStr()) : null;
+      h += '<div class="app-row' + (APP_DONE[a.s] ? ' done' : '') + '">' +
+        '<div><button type="button" class="badge app st-' + st.id + '" data-app="' + esc(x.id) + '" title="눌러서 기록 고치기">' + esc(st.label) + '</button></div>' +
+        '<div class="app-main"><a class="title" href="' + esc(x.url) + '" target="_blank" rel="noopener">' + esc(x.title) + '</a>' +
+        '<div class="meta">' + esc(x.company) + (x.j ? (x.j.deadlineDate ? ' · 마감 ' + esc(md(x.j.deadlineDate)) : '') : ' · <span class="gone">게임잡에서 내려감</span>') + '</div>' +
+        (a.m ? '<div class="memo">' + esc(a.m) + '</div>' : '') + '</div>' +
+        '<div class="c"><span class="cell-label">지원일</span>' + esc(md(a.d)) + (dplus != null && dplus >= 0 ? ' <span class="muted">D+' + dplus + '</span>' : '') + '</div>' +
+        '<div class="c hist-line"><span class="cell-label">진행</span><span>' + (a.h || []).map(function (e) {
+          return '<span class="hstep st-' + esc(e.s) + '">' + esc((APP_BY[e.s] || APP_BY.applied).short) + ' ' + esc(md(e.d)) + '</span>';
+        }).join('<span class="arr">›</span>') + '</span></div>' +
+        '<div class="c acts"><button type="button" class="act" data-app="' + esc(x.id) + '">✎ 기록</button></div></div>';
+    });
+    $('#list').classList.remove('only-view');
+    $('#list').innerHTML = '<div class="apps-view">' + h + '</div>';
+  }
+
+  // 지원 기록 대화상자
+  var appEditing = null; // { id, a, isNew }
+  function openAppDialog(id) {
+    var cur = marks.apps[id];
+    var a = cur ? JSON.parse(JSON.stringify(cur)) : newApp(id);
+    if (!a.h || !a.h.length) a.h = [{ s: 'applied', d: a.d }];
+    appEditing = { id: id, a: a, isNew: !cur };
+    var j = jobIndex[id];
+    $('#appTitle').textContent = (j && j.title) || a.t || ('공고 #' + id);
+    $('#appTitle').href = (j && j.url) || gjUrl(id);
+    $('#appCompany').textContent = ((j && j.company) || a.c || '') + (j ? '' : ' · 게임잡에서 내려간 공고');
+    $('#appDate').value = a.d;
+    $('#appStatusDate').value = todayStr();
+    $('#appMemo').value = a.m || '';
+    $('#btnAppDelete').classList.toggle('hidden', appEditing.isNew);
+    renderAppDialog();
+    $('#dlgApp').showModal();
+  }
+  function renderAppDialog() {
+    var a = appEditing.a;
+    $('#appStatus').innerHTML = APP_STATUS.map(function (x) {
+      return '<button type="button" class="st-chip st-' + x.id + (a.s === x.id ? ' on' : '') + '" data-st="' + x.id + '" aria-pressed="' + (a.s === x.id) + '">' +
+        (a.s === x.id ? '● ' : '') + esc(x.label) + '</button>';
+    }).join('');
+    $('#appHistory').innerHTML = a.h.map(function (e, i) {
+      return '<li><span class="badge st-' + esc(e.s) + '">' + esc((APP_BY[e.s] || APP_BY.applied).label) + '</span> ' + esc(e.d) +
+        (i > 0 ? ' <button type="button" class="link" data-hist-del="' + i + '">지우기</button>' : '') + '</li>';
+    }).join('');
+  }
+  // 진행 기록은 날짜순(같은 날은 누른 순서), 현재 상태는 가장 최근 단계
+  function normHistory(a) {
+    a.h = a.h.map(function (e, i) { return { e: e, i: i }; })
+      .sort(function (x, y) { return (x.e.d || '').localeCompare(y.e.d || '') || x.i - y.i; })
+      .map(function (x) { return x.e; });
+    a.s = a.h.length ? a.h[a.h.length - 1].s : 'applied';
+  }
+  function setAppStatus(sid) {
+    var a = appEditing.a;
+    if (a.s === sid) return;
+    var d = $('#appStatusDate').value || todayStr();
+    if (sid === 'applied') a.h = [{ s: 'applied', d: a.d }]; // 처음 상태로 되돌리기
+    else a.h.push({ s: sid, d: d });
+    normHistory(a);
+    renderAppDialog();
+  }
+  function saveAppDialog() {
+    var a = appEditing.a, d = $('#appDate').value || todayStr();
+    a.d = d;
+    if (a.h[0] && a.h[0].s === 'applied') a.h[0].d = d;
+    a.m = $('#appMemo').value.trim().slice(0, 2000);
+    normHistory(a);
+    var j = jobIndex[appEditing.id];
+    if (j) { a.t = j.title; a.c = j.company; }
+    change({ op: 'set', key: 'apps', id: appEditing.id, value: a });
+    render();
+    toast('지원 기록을 저장했어요: ' + appStatusOf(a).label);
+  }
+
+  function downloadXlsx(bytes, filename) {
+    var blob = new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+  }
+  function exportApps() {
+    var rows = sortedApps(appsList());
+    if (!rows.length) { toast('내보낼 지원 기록이 없어요'); return; }
+    var columns = [
+      { header: '회사명', width: 22 }, { header: '공고제목', width: 50 }, { header: '지원일', width: 12 }, { header: '상태', width: 12 },
+      { header: '상태 바뀐 날', width: 12 }, { header: '진행 기록', width: 46 }, { header: '메모', width: 40 }, { header: '게임잡 공고', width: 11 },
+      { header: '링크', width: 11 },
+    ];
+    var data2 = rows.map(function (x) {
+      var a = x.a;
+      return [x.company, x.title, a.d, appStatusOf(a).label, appStatusDate(a),
+        (a.h || []).map(function (e) { return (APP_BY[e.s] || APP_BY.applied).label + ' ' + e.d; }).join(' → '),
+        a.m || '', x.j ? '게시 중' : '내려감', { text: '바로가기', url: x.url }];
+    });
+    downloadXlsx(X.build({ sheetName: '지원 현황', columns: columns, rows: data2 }), '게임잡_지원현황_' + todayStr().replace(/-/g, '') + '.xlsx');
+    toast('지원 현황 ' + rows.length + '건 저장');
+  }
 
   // ───────────────────────────────── 격자 보기: 장르 × 기획 직무 공고 수와 내 포트폴리오
   function gridRows() {
@@ -835,9 +1062,11 @@
 
     renderTree(r.base);
     renderSummary();
+    var appsMode = !state.grid && state.only === 'applied';
     $('.main').classList.toggle('grid-mode', !!state.grid);
+    $('.main').classList.toggle('apps-mode', appsMode);
     renderPfBar();
-    if (state.grid) renderGrid(); else renderList(r.res);
+    if (state.grid) renderGrid(); else if (appsMode) renderApps(); else renderList(r.res);
 
     var allRegions = {}, allEmploys = {};
     data.jobs.forEach(function (j) {
@@ -869,9 +1098,13 @@
     $('#btnExcel').textContent = '엑셀 다운로드 (' + target + ')';
     $('#btnMarkApplied').disabled = !s;
     if (state.grid) $('#count').innerHTML = '<b>장르 × 기획 직무</b> <span class="op">칸을 누르면 그 공고만 목록으로 보여요</span>';
+    if (appsMode) {
+      var ac = appCounts(appsList());
+      $('#count').innerHTML = '지원 <b>' + ac[''] + '</b>건 <span class="op">· 진행 중 ' + ac.active + ' · 최종 합격 ' + (ac.offer || 0) + ' · 불합격 ' + (ac.rejected || 0) + '</span>';
+    }
     document.querySelectorAll('[data-only]').forEach(function (b) {
       var k = b.dataset.only, v = ONLY_VIEWS[k], on = state.only === k;
-      var cnt = data.jobs.filter(function (j) { return v.mark(j.id); }).length;
+      var cnt = k === 'applied' ? Object.keys(marks.apps).length : data.jobs.filter(function (j) { return v.mark(j.id); }).length;
       b.innerHTML = (on ? v.on : v.off) + ' ' + b.dataset.label + ' <span class="n">' + cnt + '</span>';
       b.classList.toggle('on', on);
       b.setAttribute('aria-pressed', on);
@@ -1073,6 +1306,9 @@
       toast('데이터를 불러오지 못했어요: ' + e.message, 5000);
     }
     since = data.jobs.reduce(function (m, j) { return !m || (j.firstSeen && j.firstSeen < m) ? j.firstSeen : m; }, '');
+    jobIndex = {};
+    data.jobs.forEach(function (j) { jobIndex[j.id] = j; });
+    maintainApps();
     rebuildTaxonomy();
     renderStatus();
     render();
@@ -1186,6 +1422,12 @@
         return;
       }
       if (t.dataset.sel) { if (t.checked) selected.add(t.dataset.sel); else selected.delete(t.dataset.sel); render(); return; }
+      var ab = t.closest('[data-app], [data-app-filter]');
+      if (ab) {
+        if (ab.hasAttribute('data-app-filter')) { state.appStatus = ab.dataset.appFilter; commit(); }
+        else openAppDialog(ab.dataset.app);
+        return;
+      }
       var b = t.closest('button, a');
       if (!b) return;
       if (b.dataset.fav) {
@@ -1198,11 +1440,9 @@
       if (b.dataset.open) { markOpened([b.dataset.open]); setTimeout(render, 50); return; }
       if (b.dataset.ev) { var id = b.dataset.ev; if (openedEvidence.has(id)) openedEvidence.delete(id); else openedEvidence.add(id); render(); return; }
       if (b.dataset.applied) {
-        var a = b.dataset.applied;
-        var wasApplied = !!marks.applied[a];
-        setMark('applied', a, !wasApplied);
+        markAppliedNow([b.dataset.applied]);
         render();
-        if (wasApplied && state.only === 'applied') toast('지원함 표시를 뺐어요');
+        toast('오늘 날짜로 지원 기록했어요. 지원일·서류·면접·합불은 초록 배지나 ✎ 기록을 눌러 남겨요', 4500);
         return;
       }
       if (b.dataset.hide) {
@@ -1253,9 +1493,8 @@
     });
     $('#btnExcel').addEventListener('click', exportExcel);
     $('#btnMarkApplied').addEventListener('click', function () {
-      var now = todayStr();
-      change(Array.from(selected).map(function (id) { return { op: 'set', key: 'applied', id: id, value: now }; }));
-      toast(selected.size + '건을 지원함으로 표시했어요');
+      var n = markAppliedNow(Array.from(selected));
+      toast(n + '건을 오늘 날짜로 지원 기록했어요' + (n < selected.size ? ' (이미 기록된 ' + (selected.size - n) + '건 제외)' : ''));
       selected.clear();
       render();
     });
@@ -1272,8 +1511,37 @@
     $('#btnLogout').addEventListener('click', function () { $('#dlgSettings').close(); lockApp('로그아웃했어요'); });
     $('#btnClearOpened').addEventListener('click', function () { change({ op: 'clear', key: 'opened' }); render(); toast('‘열어봄’ 표시를 지웠어요'); });
     $('#btnClearApplied').addEventListener('click', function () {
-      if (!confirm('지원함 표시를 모두 지울까요? (모든 기기에서 지워져요)')) return;
-      change({ op: 'clear', key: 'applied' }); render(); toast('지원함 표시를 지웠어요');
+      if (!confirm('지원 기록(지원일·진행 상태·메모)을 모두 지울까요? 모든 기기에서 지워지고 되돌릴 수 없어요.')) return;
+      change([{ op: 'clear', key: 'apps' }, { op: 'clear', key: 'applied' }]); render(); toast('지원 기록을 모두 지웠어요');
+    });
+    $('#btnAppsExcel').addEventListener('click', exportApps);
+    $('#appDate').addEventListener('change', function (e) {
+      var a = appEditing.a, d = e.target.value;
+      if (!d) return;
+      a.d = d;
+      if (a.h[0] && a.h[0].s === 'applied') a.h[0].d = d; // 진행 기록 첫 줄도 같이
+      normHistory(a);
+      renderAppDialog();
+    });
+    $('#appStatus').addEventListener('click', function (e) {
+      var b = e.target.closest('[data-st]');
+      if (b) setAppStatus(b.dataset.st);
+    });
+    $('#appHistory').addEventListener('click', function (e) {
+      var b = e.target.closest('[data-hist-del]');
+      if (!b) return;
+      var a = appEditing.a;
+      a.h.splice(Number(b.dataset.histDel), 1);
+      normHistory(a);
+      renderAppDialog();
+    });
+    $('#btnAppSave').addEventListener('click', saveAppDialog);
+    $('#btnAppDelete').addEventListener('click', function () {
+      if (!confirm('이 공고의 지원 기록을 지울까요?')) return;
+      change({ op: 'del', key: 'apps', id: appEditing.id });
+      $('#dlgApp').close();
+      render();
+      toast('지원 기록을 지웠어요');
     });
     $('#btnClearHidden').addEventListener('click', function () { change({ op: 'clear', key: 'hidden' }); render(); toast('숨긴 공고를 되돌렸어요'); });
 

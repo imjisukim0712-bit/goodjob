@@ -13,9 +13,12 @@
  * POST /api/update           → 수집 워크플로 실행
  * GET  /api/update/status?since=ISO → {run}
  * GET  /api/jobs             → 저장소의 최신 jobs.json (Pages 캐시를 거치지 않음)
+ * GET  /api/jobinfo?ids=1,2  → 게임잡에서 내려간 공고의 제목·회사명 (지원 기록 이름 채우기용, 한 번에 20개)
  */
 
 const MAP_KEYS = ['applied', 'hidden', 'opened'];
+// 지원 기록 {공고 id: {d 지원일, s 상태, h [{s, d}] 진행 기록, m 메모, t 제목, c 회사}}: 공고마다 따로 저장해 기기끼리 덮어쓰지 않게
+const RECORD_KEYS = ['apps'];
 const LIST_KEYS = ['presets', 'custom'];
 const OBJ_KEYS = ['view', 'prefs']; // 지금 보고 있는 필터·정렬·검색어 / 펼친 분류·한 번에 여는 개수
 const MAX_STATE_BYTES = 2_000_000;
@@ -50,7 +53,7 @@ function sessionToken(env) {
 }
 
 function emptyState() {
-  return { v: 0, updatedAt: null, data: { applied: {}, hidden: {}, opened: {}, presets: [], custom: [], view: null, prefs: {} } };
+  return { v: 0, updatedAt: null, data: { applied: {}, hidden: {}, opened: {}, apps: {}, presets: [], custom: [], view: null, prefs: {} } };
 }
 
 async function readState(env) {
@@ -60,10 +63,24 @@ async function readState(env) {
   return { ...base, ...s, data: { ...base.data, ...(s.data || {}) } };
 }
 
+function cleanApp(v) {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+  const str = (x, n) => String(x ?? '').slice(0, n);
+  return {
+    d: str(v.d, 10), s: str(v.s, 20), m: str(v.m, 2000), t: str(v.t, 200), c: str(v.c, 100),
+    h: (Array.isArray(v.h) ? v.h : []).slice(-30).map((e) => ({ s: str(e && e.s, 20), d: str(e && e.d, 10) })),
+  };
+}
+
 function applyOps(data, ops) {
   for (const o of ops) {
     if (!o || typeof o !== 'object') continue;
-    if (MAP_KEYS.includes(o.key)) {
+    if (RECORD_KEYS.includes(o.key)) {
+      const m = (data[o.key] = data[o.key] || {});
+      if (o.op === 'set' && o.id) { const v = cleanApp(o.value); if (v) m[String(o.id)] = v; }
+      else if (o.op === 'del' && o.id) delete m[String(o.id)];
+      else if (o.op === 'clear') data[o.key] = {};
+    } else if (MAP_KEYS.includes(o.key)) {
       const m = data[o.key];
       if (o.op === 'set' && o.id) m[String(o.id)] = String(o.value ?? '1').slice(0, 40);
       else if (o.op === 'del' && o.id) delete m[String(o.id)];
@@ -75,6 +92,31 @@ function applyOps(data, ops) {
     }
   }
   return data;
+}
+
+function decodeEntities(s) {
+  return s.replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16)))
+    .replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(Number(d)))
+    .replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+}
+
+// 마감된 공고도 게임잡 상세 페이지에 제목·회사명이 남아 있어 그걸 읽는다
+async function jobInfo(id) {
+  try {
+    const r = await fetch(`https://www.gamejob.co.kr/Recruit/GI_Read/View?GI_No=${id}`, {
+      headers: { 'User-Agent': 'Mozilla/5.0 (compatible; goodjob-sync)', 'Accept-Language': 'ko-KR,ko;q=0.9' },
+    });
+    if (!r.ok) return null;
+    const html = await r.text();
+    const pick = (k) => {
+      const m = html.match(new RegExp('id="' + k + '" value="([^"]*)"'));
+      return m ? decodeEntities(m[1]).trim() : '';
+    };
+    const t = pick('GI_Title'), c = pick('C_Name');
+    return t || c ? { t: t.slice(0, 200), c: c.slice(0, 100) } : null;
+  } catch {
+    return null;
+  }
 }
 
 // ───────────────────────── GitHub
@@ -175,6 +217,13 @@ async function route(req, env, url) {
     const list = (await r.json()).workflow_runs || [];
     const x = list.find((w) => Date.parse(w.created_at) >= since - 60000);
     return json({ run: x ? { id: x.id, status: x.status, conclusion: x.conclusion, html_url: x.html_url } : null });
+  }
+
+  if (path === '/api/jobinfo' && req.method === 'GET') {
+    const ids = (url.searchParams.get('ids') || '').split(',').filter((x) => /^\d{1,9}$/.test(x)).slice(0, 20);
+    const info = {};
+    await Promise.all(ids.map(async (id) => { const v = await jobInfo(id); if (v) info[id] = v; }));
+    return json({ info });
   }
 
   if (path === '/api/jobs' && req.method === 'GET') {

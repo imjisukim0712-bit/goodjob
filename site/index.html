@@ -130,7 +130,8 @@
         <div class="tools">
           <button class="btn grid-btn" id="btnGrid" type="button" aria-pressed="false" title="장르 × 기획 직무 격자로 공고 수와 내 포트폴리오 보기">▦ 격자</button>
           <button class="btn only-btn only-fav" data-only="fav" data-label="즐겨찾기" type="button" aria-pressed="false" title="즐겨찾기한 공고만 모아 보기">☆ 즐겨찾기</button>
-          <button class="btn only-btn only-applied" data-only="applied" data-label="지원함" type="button" aria-pressed="false" title="지원한 공고만 모아 보기">✓ 지원함</button>
+          <button class="btn only-btn only-applied" data-only="applied" data-label="지원 현황" type="button" aria-pressed="false" title="지원일과 서류·면접·합불 진행 상태 보기">✓ 지원 현황</button>
+          <button class="btn primary apps-tool" id="btnAppsExcel" type="button" title="지금 보이는 지원 기록을 엑셀로">지원 현황 엑셀</button>
           <select data-list-tool="1" id="sort" aria-label="정렬">
             <option value="reg">최신 등록순</option>
             <option value="deadline">마감 임박순</option>
@@ -145,7 +146,7 @@
           </select>
           <button class="btn" data-list-tool="1" id="btnOpen" type="button">새 탭으로 열기</button>
           <button class="btn primary" data-list-tool="1" id="btnExcel" type="button">엑셀 다운로드</button>
-          <button class="btn ghost" data-list-tool="1" id="btnMarkApplied" type="button" title="선택한 공고를 지원함으로 표시">✓ 지원함 표시</button>
+          <button class="btn ghost" data-list-tool="1" id="btnMarkApplied" type="button" title="선택한 공고를 오늘 날짜로 지원 기록">✓ 지원 기록</button>
         </div>
       </div>
       <div class="popup-help hidden" id="popupHelp">
@@ -180,12 +181,35 @@
       <h3>기록 초기화</h3>
       <div class="row gap">
         <button class="btn small ghost" type="button" id="btnClearOpened">‘열어봄’ 표시 지우기</button>
-        <button class="btn small ghost" type="button" id="btnClearApplied">‘지원함’ 표시 지우기</button>
+        <button class="btn small ghost danger" type="button" id="btnClearApplied">지원 기록 모두 지우기</button>
         <button class="btn small ghost" type="button" id="btnClearHidden">숨긴 공고 되돌리기</button>
       </div>
       <div class="dlg-actions">
         <button class="btn ghost" value="cancel">닫기</button>
         <button class="btn primary" id="btnTokenSave" value="save">토큰 저장</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlgApp">
+    <form method="dialog" class="dlg">
+      <h2>지원 기록</h2>
+      <p class="app-job"><a id="appTitle" target="_blank" rel="noopener"></a><br><small id="appCompany"></small></p>
+      <label class="field">지원일 <input type="date" id="appDate"></label>
+      <div class="field-label">진행 상태</div>
+      <p class="hint">결과가 나오면 날짜를 고르고 상태를 누르세요. 그 날짜로 진행 기록에 쌓여요.</p>
+      <label class="field">상태 바뀐 날 <input type="date" id="appStatusDate"></label>
+      <div class="st-chips" id="appStatus"></div>
+      <div class="field-label">진행 기록</div>
+      <ul class="app-history" id="appHistory"></ul>
+      <label class="field">메모
+        <textarea id="appMemo" rows="3" maxlength="2000" placeholder="예: 포트폴리오 v2 제출 · 12/15(월) 14시 1차 면접 · 과제 마감 12/12"></textarea>
+      </label>
+      <div class="dlg-actions">
+        <button class="btn ghost danger" type="button" id="btnAppDelete">기록 지우기</button>
+        <span class="spacer"></span>
+        <button class="btn ghost" value="cancel" formnovalidate>취소</button>
+        <button class="btn primary" id="btnAppSave" value="save">저장</button>
       </div>
     </form>
   </dialog>
